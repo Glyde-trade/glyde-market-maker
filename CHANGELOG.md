@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.4]
+
 - At startup, a `cancel_outcome_unknown` original that `openOrders` still lists goes straight
   to the startup sweep instead of waiting out the stale-pause window. The sweep cancels it and
   the shared resolver clears the latch. An original whose outcome is still unknown keeps the
