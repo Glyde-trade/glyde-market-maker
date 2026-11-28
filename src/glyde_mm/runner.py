@@ -49,6 +49,7 @@ from .risk import (
     StaleMarket,
     VenueSweepDeferred,
     venue_proves_closed,
+    venue_shows_open,
 )
 from .runlog import RunLog
 from .shutdown import RunnerControl
@@ -183,6 +184,7 @@ async def _wait_out_halt(
 
 
 async def _resolve_cancel_latch(
+    source: MarketClient,
     guard: RiskGuard,
     prove_closed: Callable[[Sequence[CancelRequest]], Awaitable[bool]],
     report: Callable[[str], object],
@@ -192,13 +194,21 @@ async def _resolve_cancel_latch(
     """Clear a prior run's cancel latch once the venue proves every original terminal.
 
     Proof can lag a restart (history unavailable, a cancel not yet visible), so it is retried
-    for the same bounded window a reconnect gets, with the last check at its end. A latch kept
-    past it goes to the startup sweep, whose late-receipt proof uses the same resolver.
+    for the same bounded window a reconnect gets, with the last check at its end. An original
+    still resting, or a latch kept past the window, goes to the startup sweep, whose cancel
+    and late-receipt proof clear it through the same resolver.
     """
     deadline, delay, reported = time.monotonic() + window, RECONNECT_INITIAL_SECONDS, False
     while guard.halted == "cancel_outcome_unknown":
+        latched = guard.execution_cancellations(None)
         try:
-            if await prove_closed(guard.execution_cancellations(None)):
+            if await prove_closed(latched):
+                return
+            if venue_shows_open(latched, await source.open_orders()):
+                report(
+                    "LIVE: cancel_outcome_unknown names an original that still rests; "
+                    "the startup sweep cancels it"
+                )
                 return
         except OneApiError as error:
             why = f"order history unavailable ({type(error).__name__})"
@@ -436,7 +446,12 @@ async def _run_session(
 
             async def startup_reads() -> bool:
                 await _resolve_cancel_latch(
-                    guard, prove_closed, report, stop, float(config.risk.max_stale_pause_seconds)
+                    source,
+                    guard,
+                    prove_closed,
+                    report,
+                    stop,
+                    float(config.risk.max_stale_pause_seconds),
                 )
                 # All selected markets must pass before cleanup gains cancellation authority.
                 await check_live_exposure(

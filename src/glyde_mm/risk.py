@@ -120,6 +120,14 @@ class RiskLimits:
         )
 
 
+def _matches(request: CancelRequest, order: OpenOrder | HistoricalOrder) -> bool:
+    cloid = request.client_order_id
+    return order.symbol == request.symbol and (
+        (request.order_id is not None and order.order_id == request.order_id)
+        or (cloid is not None and (order.client_order_id or "").lower() == cloid.lower())
+    )
+
+
 def venue_proves_closed(
     requests: Sequence[CancelRequest],
     open_orders: Sequence[OpenOrder],
@@ -127,19 +135,17 @@ def venue_proves_closed(
 ) -> bool:
     """True when no request is open and each has a terminal historicalOrders status."""
 
-    def matches(request: CancelRequest, order: OpenOrder | HistoricalOrder) -> bool:
-        cloid = request.client_order_id
-        return order.symbol == request.symbol and (
-            (request.order_id is not None and order.order_id == request.order_id)
-            or (cloid is not None and (order.client_order_id or "").lower() == cloid.lower())
-        )
-
     def closed(request: CancelRequest) -> bool:
-        return not any(matches(request, order) for order in open_orders) and any(
-            matches(request, order) and terminal_order_status(order.status) for order in history
+        return not any(_matches(request, order) for order in open_orders) and any(
+            _matches(request, order) and terminal_order_status(order.status) for order in history
         )
 
     return all(closed(request) for request in requests)
+
+
+def venue_shows_open(requests: Sequence[CancelRequest], open_orders: Sequence[OpenOrder]) -> bool:
+    """True when openOrders lists any request: its cancel never landed, so nothing is unknown."""
+    return any(_matches(request, order) for request in requests for order in open_orders)
 
 
 def _positive(value: Decimal) -> bool:

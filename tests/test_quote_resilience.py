@@ -462,12 +462,12 @@ async def test_read_rotation_keeps_resting_quotes_and_is_not_a_fault(tmp_path, m
     assert "read_rotation" in events and "disconnected" not in events
 
 
-async def test_startup_latch_on_a_resting_original_resolves_when_the_sweep_closes_it(
+async def test_startup_latch_on_a_resting_original_goes_straight_to_the_sweep(
     tmp_path, monkeypatch
 ):
-    # 28 Nov 18:20: a restart latched on an original still resting, so history could not prove
-    # it for the whole window; the sweep then cancelled it and proved the late receipt, but the
-    # latch stayed and the run exited. One resolver now clears the latch on that proof.
+    # 28 Nov 18:20 and 21:34: a restart latched on an original still resting. Startup waited
+    # out the whole window before the sweep cancelled it; it now hands it over at once, and
+    # the sweep's late-receipt proof clears the latch through the shared resolver.
     monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.1)
     wire, selected, lines = FreshWire(), config(), []
     await lose_cancel_receipts(wire, selected, tmp_path)
@@ -483,7 +483,8 @@ async def test_startup_latch_on_a_resting_original_resolves_when_the_sweep_close
     ]
     path.write_text(json.dumps(state))
     wire.lose_cancel_receipts = True
-    selected = replace(selected, risk=replace(selected.risk, max_stale_pause_seconds=D("0.5")))
+    # A window far past the test's bound: only an immediate hand-over can quote in time.
+    selected = replace(selected, risk=replace(selected.risk, max_stale_pause_seconds=D(60)))
     live = {"report": lines.append, "allow_existing_exposure": True}
     async with episode(wire, selected, tmp_path, **live) as (task, stop):
         await until(wire, lambda: resting not in wire.orders())
@@ -493,7 +494,8 @@ async def test_startup_latch_on_a_resting_original_resolves_when_the_sweep_close
         stop.set()
         await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
     assert json.loads(path.read_text())["execution"] is None
-    assert any("cancel_outcome_unknown kept past" in line for line in lines)
+    assert not any("kept past" in line for line in lines)
+    assert any("still rests" in line for line in lines)
     assert any("cancel_outcome_unknown resolved" in line for line in lines)
 
 
