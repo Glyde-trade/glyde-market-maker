@@ -495,3 +495,40 @@ async def test_startup_latch_on_a_resting_original_resolves_when_the_sweep_close
     assert json.loads(path.read_text())["execution"] is None
     assert any("cancel_outcome_unknown kept past" in line for line in lines)
     assert any("cancel_outcome_unknown resolved" in line for line in lines)
+
+
+class FirstHistoryRefusedWire(FreshWire):
+    """Once armed, refuses one historicalOrders read, then answers normally."""
+
+    refuse_once = False
+
+    def http(self, request):
+        if self.refuse_once and json.loads(request.content).get("type") == "historicalOrders":
+            self.refuse_once = False
+            return httpx.Response(400, text="Glyde: unsupported request")
+        return super().http(request)
+
+
+async def test_stop_succeeds_when_the_resolver_proves_a_lost_cancel_closed(tmp_path):
+    # 28 Nov 20:19: a stop's cancel lost its receipt; the sweep's proof cleared the latch, but
+    # the stop still exited on cancel_outcome_unknown. A proven cancel is a clean stop.
+    wire, selected, lines = FirstHistoryRefusedWire(), config(), []
+    async with episode(wire, selected, tmp_path, report=lines.append) as (task, stop):
+        await until(wire, lambda: len(wire.orders()) == 4)
+        wire.lose_cancel_receipts = wire.refuse_once = True
+        stop.set()
+        await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+    assert not wire.orders()
+    assert json.loads(risk_state_path(selected, tmp_path).read_text())["execution"] is None
+    assert any("cancel_outcome_unknown resolved" in line for line in lines)
+
+
+async def test_stop_keeps_cancel_outcome_unknown_while_the_cancel_is_unproven(tmp_path):
+    wire, selected = FreshWire(), config()
+    async with episode(wire, selected, tmp_path) as (task, stop):
+        await until(wire, lambda: len(wire.orders()) == 4)
+        wire.lose_cancel_receipts = wire.refuse_history = True
+        stop.set()
+        with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
+            await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+    assert json.loads(risk_state_path(selected, tmp_path).read_text())["execution"] is not None

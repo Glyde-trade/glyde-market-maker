@@ -95,6 +95,16 @@ def _failure_label(error: BaseException) -> str:
     return type(error).__name__
 
 
+def _cancel_proven_after_cleanup(error: Exception, guard: RiskGuard) -> bool:
+    """A stop's unproven cancel that the final sweep's venue proof has since closed."""
+    return (
+        isinstance(error, RiskViolation)
+        and str(error) == "cancel_outcome_unknown"
+        and guard.halted != "cancel_outcome_unknown"
+        and not guard.execution_cancellations(None)
+    )
+
+
 def _planned_rotation(error: BaseException | None) -> bool:
     """A read-credential rotation, raised directly or wrapped as a live stream fault."""
     cause = getattr(error, "cause", None)
@@ -1083,15 +1093,13 @@ async def _run_session(
             try:
                 await resources.aclose()
             finally:
+                stop_failure: Exception | None = None
                 try:
-                    failure = None
                     for strategy in strategies.values():
                         try:
                             await strategy.stop()
                         except Exception as error:
-                            failure = failure or error
-                    if failure is not None:
-                        raise failure
+                            stop_failure = stop_failure or error
                 finally:
                     try:
                         if cleanup_allowed:
@@ -1113,3 +1121,7 @@ async def _run_session(
                                     summary=True,
                                     risk_stop=None if reason == "closed" else reason,
                                 )
+                if stop_failure is not None and not _cancel_proven_after_cleanup(
+                    stop_failure, guard
+                ):
+                    raise stop_failure
