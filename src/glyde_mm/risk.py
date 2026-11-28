@@ -8,6 +8,7 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -723,6 +724,12 @@ class RiskManagedClient:
                 self._retire_owned(symbol)
                 raise VenueSweepDeferred("venue sweep awaits a fresh snapshot") from error
             failure = failure or error
+        if failure is None and self.guard.halted == "cancel_outcome_unknown":
+            # A prior run's latch: re-check once, now the sweep has closed what it names.
+            latched = self.guard.execution_cancellations(None)
+            if self.order_proof is not None and latched:
+                with suppress(Exception):
+                    await self.order_proof(latched)
         if failure is not None:
             raise RiskViolation("cancel_outcome_unknown") from failure
 

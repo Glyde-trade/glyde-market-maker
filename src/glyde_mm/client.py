@@ -151,6 +151,8 @@ _REFUSAL_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;'()/_-]{0,199}")
 _RESUBSCRIBE_TEXT = {
     "Glyde: resnapshot required": "RESNAPSHOT_REQUIRED",
     "Glyde: projection unavailable": "PROJECTION_UNAVAILABLE",
+    # A full server frees slots as other sockets close; reconnect with jittered backoff.
+    "Glyde: subscription capacity exceeded": "SUBSCRIPTION_CAPACITY",
 }
 
 
@@ -178,7 +180,7 @@ def subscription_refusal(frame: dict[str, Any]) -> OneApiError:
     if reason in RETRYABLE_REFUSALS or reason in ENGINE_UNAVAILABLE_REASONS:
         return SubscriptionDeferred(reason, 0.0)
     if reason == "UNSPECIFIED" and frame.get("data") in _RESUBSCRIBE_TEXT:
-        # Glyde's uncoded projection refusals: a fresh snapshot repairs both.
+        # Glyde's uncoded transient refusals: a later fresh subscription repairs each.
         return SubscriptionDeferred(_RESUBSCRIBE_TEXT[frame["data"]], 0.0)
     text = refusal_text(frame.get("data"))
     return OneApiError(f"WebSocket subscription refused ({reason}{text})")

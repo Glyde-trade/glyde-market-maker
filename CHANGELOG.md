@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- A `cancel_outcome_unknown` latch from a prior run clears on the same venue proof the
+  late-receipt path uses. Startup and the startup sweep share one resolver, the startup retry
+  makes its last check at the end of the window, and the sweep re-checks the latch once after
+  closing what it names, so a run no longer exits after proving the original closed.
+- A `subscription capacity exceeded` refusal is a deferred subscription: the run reconnects
+  with jittered backoff inside the stale-pause window instead of exiting.
+
 ## [0.7.1]
 
 - Order-entry pacing follows the limits Glyde reports. The client reads

@@ -65,7 +65,8 @@ def offline(monkeypatch):
         # Glyde's uncoded projection refusals resubscribe from a fresh snapshot.
         ({"channel": "error", "data": "Glyde: resnapshot required"}, True, 0.0),
         ({"channel": "error", "data": "Glyde: projection unavailable"}, True, 0.0),
-        ({"channel": "error", "data": "Glyde: subscription capacity exceeded"}, False, None),
+        # A full server is transient too (28 Nov 18:50: the bot crash-looped on it).
+        ({"channel": "error", "data": "Glyde: subscription capacity exceeded"}, True, 0.0),
     ],
 )
 def test_only_retry_hints_or_transient_codes_defer(frame, deferred, delay):
@@ -237,6 +238,40 @@ async def test_live_first_connect_deferral_after_books_retries_and_quotes(tmp_pa
         stop.set()
         await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
     assert not wire.orders()
+
+
+CAPACITY = {"channel": "error", "data": "Glyde: subscription capacity exceeded"}
+
+
+class CapacitySocket(MarketSocket):
+    async def send(self, raw):
+        if json.loads(raw).get("subscription", {}).get("type") == "userFills":
+            self.queue.put_nowait(CAPACITY)
+            return
+        await super().send(raw)
+
+
+class FullServerWire(FreshWire):
+    """The first two connections find Glyde's subscription capacity exhausted."""
+
+    def connect(self, url, **kwargs):
+        socket = super().connect(url, **kwargs)
+        return CapacitySocket(self) if self.connections <= 2 else socket
+
+
+async def test_live_subscription_capacity_refusal_backs_off_and_quotes(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.1)
+    wire, selected, lines = FullServerWire(), live_config(), []
+    async with episode(wire, selected, tmp_path, report=lines.append) as (task, stop):
+        await until(wire, lambda: len(wire.orders()) == 4)
+        assert wire.connections == 3 and not task.done()
+        wire.socket.queue.put_nowait(CAPACITY)
+        await until(wire, lambda: not wire.orders())
+        await until(wire, lambda: len(wire.orders()) == 4)
+        assert wire.connections == 4 and not task.done()
+        stop.set()
+        await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+    assert any("SUBSCRIPTION_CAPACITY" in line for line in lines)
 
 
 async def test_live_refusal_without_retry_hint_still_ends_the_run(tmp_path):
