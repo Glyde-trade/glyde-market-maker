@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.3]
+
 - A stop whose cancel lost its receipt reports success once the final sweep's venue proof
   shows it closed. It still fails on `cancel_outcome_unknown` while the cancel is unproven.
 
