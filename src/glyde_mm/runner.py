@@ -173,8 +173,8 @@ async def _wait_out_halt(
 
 
 async def _resolve_cancel_latch(
-    source: MarketClient,
     guard: RiskGuard,
+    prove_closed: Callable[[Sequence[CancelRequest]], Awaitable[bool]],
     report: Callable[[str], object],
     stop: asyncio.Event,
     window: float,
@@ -182,25 +182,20 @@ async def _resolve_cancel_latch(
     """Clear a prior run's cancel latch once the venue proves every original terminal.
 
     Proof can lag a restart (history unavailable, a cancel not yet visible), so it is retried
-    for the same bounded window a reconnect gets; past it the latch stays and the run stops.
+    for the same bounded window a reconnect gets, with the last check at its end. A latch kept
+    past it goes to the startup sweep, whose late-receipt proof uses the same resolver.
     """
     deadline, delay, reported = time.monotonic() + window, RECONNECT_INITIAL_SECONDS, False
     while guard.halted == "cancel_outcome_unknown":
         try:
-            open_orders = await source.open_orders()
-            history = await source.historical_orders()
+            if await prove_closed(guard.execution_cancellations(None)):
+                return
         except OneApiError as error:
             why = f"order history unavailable ({type(error).__name__})"
         else:
-            if guard.resolve_cancel_latch(open_orders, history):
-                await guard.flush_state()
-                report(
-                    "LIVE: cancel_outcome_unknown resolved; "
-                    "order history shows every original closed"
-                )
-                return
             why = "order history lacks proof for an original"
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             report(f"LIVE: cancel_outcome_unknown kept past the {window:g}s window; {why}")
             return
         if not reported:
@@ -208,7 +203,7 @@ async def _resolve_cancel_latch(
                 f"LIVE: cancel_outcome_unknown unresolved ({why}); retrying for up to {window:g}s"
             )
             reported = True
-        if await _stopped_within(stop, delay):
+        if await _stopped_within(stop, min(delay, remaining)):
             return
         delay = min(delay * 2, RECONNECT_MAX_SECONDS)
 
@@ -399,6 +394,31 @@ async def _run_session(
     )
     stop = stop_event or asyncio.Event()
     async with client_factory(config) as source:
+        live: LiveStateClient | None = None
+
+        async def prove_closed(requests: Sequence[CancelRequest]) -> bool:
+            """The one venue proof, for late cancel receipts and a prior run's cancel latch.
+
+            Both read one snapshot, so an original the late-receipt path proves closed also
+            clears the latch naming it (28 Nov 18:20: the two disagreed and the run exited).
+            """
+            open_orders = await source.open_orders()
+            history = await source.historical_orders()
+            if not venue_proves_closed(requests, open_orders, history):
+                return False
+            if live is not None:
+                live.mark_closed(requests)
+            if guard.halted == "cancel_outcome_unknown":
+                if guard.resolve_cancel_latch(open_orders, history):
+                    await guard.flush_state()
+                    report(
+                        "LIVE: cancel_outcome_unknown resolved; "
+                        "order history shows every original closed"
+                    )
+                    return True
+            report(f"LIVE: order history proves {len(requests)} late-receipt cancel(s) closed")
+            return True
+
         if config.mode == "live":
             if stop.is_set():
                 return
@@ -406,7 +426,7 @@ async def _run_session(
 
             async def startup_reads() -> bool:
                 await _resolve_cancel_latch(
-                    source, guard, report, stop, float(config.risk.max_stale_pause_seconds)
+                    guard, prove_closed, report, stop, float(config.risk.max_stale_pause_seconds)
                 )
                 # All selected markets must pass before cleanup gains cancellation authority.
                 await check_live_exposure(
@@ -429,15 +449,6 @@ async def _run_session(
         cleanup_allowed = paper is not None
         if paper is not None:
             paper.use_trade_tape()
-
-        async def prove_closed(requests: Sequence[CancelRequest]) -> bool:
-            open_orders = await source.open_orders()
-            if not venue_proves_closed(requests, open_orders, await source.historical_orders()):
-                return False
-            if live is not None:
-                live.mark_closed(requests)
-            report(f"LIVE: order history proves {len(requests)} late-receipt cancel(s) closed")
-            return True
 
         async def engine_halted(error: BaseException | None) -> bool:
             # Glyde's health is the authority; a refusal code decides only when it is unreachable.

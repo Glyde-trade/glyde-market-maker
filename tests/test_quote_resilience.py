@@ -460,3 +460,38 @@ async def test_read_rotation_keeps_resting_quotes_and_is_not_a_fault(tmp_path, m
         for row in path.read_text().splitlines()
     ]
     assert "read_rotation" in events and "disconnected" not in events
+
+
+async def test_startup_latch_on_a_resting_original_resolves_when_the_sweep_closes_it(
+    tmp_path, monkeypatch
+):
+    # 28 Nov 18:20: a restart latched on an original still resting, so history could not prove
+    # it for the whole window; the sweep then cancelled it and proved the late receipt, but the
+    # latch stayed and the run exited. One resolver now clears the latch on that proof.
+    monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.1)
+    wire, selected, lines = FreshWire(), config(), []
+    await lose_cancel_receipts(wire, selected, tmp_path)
+    cloid = bot_client_order_id()
+    order = {"a": 0, "b": True, "p": "80", "s": "0.01", "r": False, "c": cloid}
+    order["t"] = {"limit": {"tif": "Gtc"}}
+    receipt = wire.ledger.exchange({"action": {"type": "order", "orders": [order]}})
+    resting = str(receipt["response"]["data"]["statuses"][0]["resting"]["oid"])
+    path = risk_state_path(selected, tmp_path)
+    state = json.loads(path.read_text())
+    state["execution"]["originals"] = [
+        {"symbol": "BTC", "order_id": resting, "client_order_id": cloid}
+    ]
+    path.write_text(json.dumps(state))
+    wire.lose_cancel_receipts = True
+    selected = replace(selected, risk=replace(selected.risk, max_stale_pause_seconds=D("0.5")))
+    live = {"report": lines.append, "allow_existing_exposure": True}
+    async with episode(wire, selected, tmp_path, **live) as (task, stop):
+        await until(wire, lambda: resting not in wire.orders())
+        wire.lose_cancel_receipts = False
+        await until(wire, lambda: len(wire.orders()) == 4)
+        assert not task.done()
+        stop.set()
+        await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+    assert json.loads(path.read_text())["execution"] is None
+    assert any("cancel_outcome_unknown kept past" in line for line in lines)
+    assert any("cancel_outcome_unknown resolved" in line for line in lines)
