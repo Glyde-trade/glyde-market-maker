@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.2]
+
 - A `cancel_outcome_unknown` latch from a prior run clears on the same venue proof the
   late-receipt path uses. Startup and the startup sweep share one resolver, the startup retry
   makes its last check at the end of the window, and the sweep re-checks the latch once after
