@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- After a halt of 30s or less, the guard restarts the bot after 20s of READY even when the stop
+  left a `cancel_outcome_unknown` latch. Roll trips always leave one, and bot startup resolves it
+  on order history before the first quote, or stays stopped without quoting. Long or unseen halts
+  keep 120s, and the 6-per-hour cap is unchanged.
+
 ## [0.7.5]
 
 - The live-host guard (`deploy/guard/`) now ships with the bot. After a trip, it restarts the bot
