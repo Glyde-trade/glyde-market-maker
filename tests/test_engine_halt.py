@@ -86,7 +86,7 @@ class HaltingWire(FreshWire):
         if "action" in json.loads(request.content):
             self.refused_cancels += 1
             message = "Glyde: outcome unknown; reconcile the original signed request"
-            return httpx.Response(502, json={"status": "err", "response": message})
+            return httpx.Response(500, json={"status": "err", "response": message})
         return httpx.Response(503, json=PROJECTION_REFUSAL, headers={"Retry-After": "1"})
 
     def resume_with_fill(self):

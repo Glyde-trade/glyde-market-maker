@@ -4,6 +4,10 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- Tests model Glyde's outcome-unknown action answer as HTTP 500, which it is from Glyde's
+  2026-11-29 backend release on (it was 502, which Cloudflare replaced with its own page).
+  The SDK already treats any 5xx on an action as `OutcomeUnknown`, so no upgrade is needed.
+
 ## [0.7.6]
 
 - After a halt of 30s or less, the guard restarts the bot after 20s of READY even when the stop
