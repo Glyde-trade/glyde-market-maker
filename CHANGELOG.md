@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.5]
+
 - The live-host guard (`deploy/guard/`) now ships with the bot. After a trip, it restarts the bot
   once READY has held for 20s when the halt behind the trip lasted 30s or less, as in a Prime
   roll. A longer halt, one the guard didn't see, or a bot cancel latch still needs 120s of READY.
