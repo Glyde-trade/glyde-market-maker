@@ -35,7 +35,7 @@ class FakeOneApi:
         self.requests = []
         self.actions = []
         self.orders = []
-        self.fail_exchange = False
+        self.fail_exchange = 0
         self.cancel_fails = False
 
     def handle(self, request):
@@ -44,7 +44,9 @@ class FakeOneApi:
         if request.url.path == "/v1/exchange":
             self.actions.append(body)
             if self.fail_exchange:
-                return httpx.Response(502, json={"secret": "must never appear in errors"})
+                return httpx.Response(
+                    self.fail_exchange, json={"secret": "must never appear in errors"}
+                )
             action = body["action"]
             if action["type"] in {"cancel", "cancelByCloid"}:
                 if self.cancel_fails:
@@ -151,9 +153,11 @@ async def test_modify_cancel_and_cancel_by_cloid(client):
     assert nonces == sorted(set(nonces))
 
 
-async def test_unknown_send_has_no_automatic_retry_or_error_body_leak(client):
+# Glyde answers an unknown outcome with 500 (a 502/504 is the edge losing the answer).
+@pytest.mark.parametrize("status", [500, 502, 504])
+async def test_unknown_send_has_no_automatic_retry_or_error_body_leak(client, status):
     api, server = client
-    server.fail_exchange = True
+    server.fail_exchange = status
     with pytest.raises(OutcomeUnknown) as caught:
         await api.place_orders([OrderRequest("BTC", "buy", D("0.01"), D(99))])
     assert len(server.actions) == 1
