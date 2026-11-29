@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- The live-host guard (`deploy/guard/`) now ships with the bot. After a trip, it restarts the bot
+  once READY has held for 20s when the halt behind the trip lasted 30s or less, as in a Prime
+  roll. A longer halt, one the guard didn't see, or a bot cancel latch still needs 120s of READY.
+  The 6-per-hour restart cap is unchanged. The watched account comes from `GLYDE_MM_GUARD_OWNER`.
+
 ## [0.7.4]
 
 - At startup, a `cancel_outcome_unknown` original that `openOrders` still lists goes straight
