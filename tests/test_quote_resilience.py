@@ -534,3 +534,51 @@ async def test_stop_keeps_cancel_outcome_unknown_while_the_cancel_is_unproven(tm
         with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
             await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
     assert json.loads(risk_state_path(selected, tmp_path).read_text())["execution"] is not None
+
+
+async def test_startup_resolves_a_roll_latch_before_its_first_quote(tmp_path):
+    # The guard restarts 20s after a short roll even when the stop left a cancel latch; the
+    # latch must clear on order history before any order is placed.
+    wire, selected, lines = FreshWire(), config(), []
+    await lose_cancel_receipts(wire, selected, tmp_path)
+    started = time.monotonic()
+    events = []
+
+    def report(line):
+        lines.append(line)
+        events.append((time.monotonic(), line))
+
+    async with episode(wire, selected, tmp_path, report=report) as (task, stop):
+        await until(wire, lambda: len(wire.orders()) == 4)
+        stop.set()
+        await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+    resolved = next(at for at, line in events if "cancel_outcome_unknown resolved" in line)
+    placed = [at for at, action in wire.actions if action["type"] == "order" and at > started]
+    assert placed and resolved < min(placed)
+
+
+async def test_an_unresolvable_startup_latch_stays_stopped_without_a_retry_storm(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.1)
+    wire, selected = FreshWire(), config()
+    await lose_cancel_receipts(wire, selected, tmp_path)
+    reads = []
+    http = wire.http
+
+    def counted(request):
+        if json.loads(request.content).get("type") == "historicalOrders":
+            reads.append(time.monotonic())
+        return http(request)
+
+    wire.http = counted
+    wire.refuse_history = True
+    placements = sum(action["type"] == "order" for _, action in wire.actions)
+    selected = replace(selected, risk=replace(selected.risk, max_stale_pause_seconds=D("1.5")))
+    async with episode(wire, selected, tmp_path) as (task, _):
+        with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
+            await asyncio.wait_for(task, CANCEL_BOUND_SECONDS + 1)
+    assert sum(action["type"] == "order" for _, action in wire.actions) == placements
+    assert json.loads(risk_state_path(selected, tmp_path).read_text())["execution"] is not None
+    # Backoff doubles from 0.1s, so a 1.5s window reads history a handful of times, not per tick.
+    assert 2 <= len(reads) <= 8

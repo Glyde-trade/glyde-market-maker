@@ -8,8 +8,9 @@ and stop it (trip) when Glyde health turns bad:
 Health cannot name the intent behind a not-ready and Prime's logs are not readable from here, so
 a trip may be other traders' doing: once READY has held long enough (TripClock) the guard clears
 it and restarts the bot, at most MAX_AUTO_RESTARTS_PER_HOUR times an hour; past that the bot waits
-out the hour. A short halt such as a Prime roll needs SHORT_HALT_READY of READY; a long halt, an
-unseen one or a bot cancel latch needs AUTO_CLEAR_READY.
+out the hour. A short halt such as a Prime roll needs SHORT_HALT_READY of READY, even when the
+stop left a cancel latch (bot startup resolves it or stays stopped); a long or unseen halt needs
+AUTO_CLEAR_READY.
 
 GLYDE_MM_GUARD_OWNER names the Glyde account to watch. Bot orders carry the gmm1 cloid prefix.
 A new oid is a placement, a vanished oid a cancel or fill. Logs go to /var/lib/glyde-mm-guard:
@@ -36,7 +37,6 @@ SHORT_HALT_READY = 20
 MAX_AUTO_RESTARTS_PER_HOUR = 6
 LIVE = "/usr/local/bin/glyde-mm-live"
 STATE = Path("/var/lib/glyde-mm-guard")
-BOT_STATE = Path("/var/lib/glyde-mm/.glyde-mm")
 # Cloudflare refuses Python's default user agent (error 1010).
 HEADERS = {"content-type": "application/json", "user-agent": "glyde-mm-guard/1"}
 
@@ -89,23 +89,12 @@ class TripClock:
     def tripped(self):
         self.longest_outage = None
 
-    def ready_needed(self, latched):
+    def ready_needed(self):
         short = self.longest_outage is not None and self.longest_outage <= SHORT_HALT_SECONDS
-        return SHORT_HALT_READY if short and not latched else AUTO_CLEAR_READY
+        return SHORT_HALT_READY if short else AUTO_CLEAR_READY
 
-    def restart_due(self, now, latched):
-        return self.ready_since is not None and now - self.ready_since >= self.ready_needed(latched)
-
-
-def bot_latched():
-    """The bot persisted an unresolved order or cancel outcome; unreadable counts as latched."""
-    try:
-        return any(
-            json.loads(path.read_text()).get("execution") is not None
-            for path in BOT_STATE.glob("live-*.json")
-        )
-    except (OSError, ValueError):
-        return True
+    def restart_due(self, now):
+        return self.ready_since is not None and now - self.ready_since >= self.ready_needed()
 
 
 def append(name, row):
@@ -190,7 +179,7 @@ def main():
                 clock.tripped()
                 outage_tripped = True
         recent_restarts = [at for at in recent_restarts if now - at < 3600]
-        if (STATE / "trip.json").exists() and clock.restart_due(now, bot_latched()):
+        if (STATE / "trip.json").exists() and clock.restart_due(now):
             if len(recent_restarts) < MAX_AUTO_RESTARTS_PER_HOUR:
                 auto_restart(now - clock.ready_since, recent_restarts)
                 capped = False
