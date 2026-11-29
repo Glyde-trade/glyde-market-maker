@@ -1,0 +1,14 @@
+[Unit]
+Description=Stop glyde-mm-live if Glyde health turns non-READY right after a bot action
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# The environment file sets GLYDE_MM_GUARD_OWNER, the Glyde account the bot trades.
+EnvironmentFile=/etc/glyde-mm/guard.env
+ExecStart=/usr/bin/python3 -u /usr/local/bin/glyde-mm-guard
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
