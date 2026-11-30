@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.15]
+
 - `replace_all` under `max_quote_actions_per_minute` no longer empties the book: when cancelling
   every quote would leave no budget to re-place them, the refresh replaces them in pairs that fit
   (as `changed_levels` does). The founder `tight-ladder` config (12 levels, cap 20) sat with no
