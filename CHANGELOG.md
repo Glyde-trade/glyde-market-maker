@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.8]
+
 - Fills no longer use up the quote action cap. On 0.7.7 in prod, most fills still waited ~61s
   for their re-quote: inventory skew moved both quotes after each fill, so a fill cost four
   entries, and two quick fills spent `max_quote_actions_per_minute` 10. Now a fully filled
