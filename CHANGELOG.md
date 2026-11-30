@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.18]
+
 - The daily-loss baseline moves with deposits, withdrawals and transfers: a cash change between
   two account cuts with no position change (no fill) shifts it instead of counting as P&L. On
   30 Nov 30 USDC sent out of the shared test account counted as a 30 USD daily loss.
