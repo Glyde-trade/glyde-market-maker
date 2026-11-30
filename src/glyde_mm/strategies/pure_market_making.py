@@ -600,6 +600,9 @@ class PureMarketMakingStrategy:
         generation = self._fill_generation
         wanted = list(self.quotes(book, account))
         tolerance = self.config.price_refresh_tolerance
+        cap = self.config.max_quote_actions_per_minute
+        # Under a cap, re-prices use only its upper half; the rest refills levels fills empty.
+        reserve = 0 if cap is None else cap // 2
         self._release_filled()
         stale, must_go = [], set()
         for oid, order in self._active.items():
@@ -644,11 +647,14 @@ class PureMarketMakingStrategy:
             for target in first:
                 wanted.remove(target)
         budget = self._action_budget()
-        if len(stale) + len(wanted) > budget:
-            # Short of budget, a quote that is only re-priced keeps resting until its cancel and
-            # replacement both fit; one that must go is cancelled now.
-            keep = [oid for oid in stale if oid not in must_go]
-            stale = [oid for oid in stale if oid in must_go]
+        if len(stale) + len(wanted) > budget - reserve:
+            # Short of budget, quotes that must go are cancelled now; a quote that is only
+            # re-priced is replaced only while its cancel and replacement fit beside the reserve.
+            must = [oid for oid in stale if oid in must_go]
+            repriced = [oid for oid in stale if oid not in must_go]
+            fits = max(int((budget - reserve - 2 * len(must)) // 2), 0)
+            keep = repriced[fits:]
+            stale = must + repriced[:fits]
             if keep:
                 kept = Counter(self._active[oid].side for oid in keep)
                 remaining = []
