@@ -7,8 +7,8 @@ account, and about 15 minutes. You don't need to know Python.
 
 The goal is a Glyde BTC book that looks full and alive at every depth, and real traffic that
 exercises Glyde. Six presets each use different logic on a different part of the book. **Pick one
-nobody else on the team is running** (ask in the team channel), so the book gets variety instead
-of six copies of one bot.
+nobody else on the team is running**, so the book gets variety instead of six copies of one bot.
+Open issues on this repo name the presets teammates run. If you're unsure, take `tight-ladder`.
 
 | Preset | Logic | Book area | Resting size (approx.) |
 |---|---|---|---|
