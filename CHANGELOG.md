@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.10]
+
 - A quote the venue refuses (a post-only re-quote just after a fill, the book still moving) is
   retried after 1s instead of at the next `order_refresh_time`. On 0.7.9 in prod, half the fills
   left their side empty ~61s this way. Risk-guard refusals still wait for the next refresh.
