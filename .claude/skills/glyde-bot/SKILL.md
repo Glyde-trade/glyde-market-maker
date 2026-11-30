@@ -6,7 +6,8 @@ description: Run, check and stop a glyde-mm market-maker bot on Glyde's live BTC
 # Run, check and stop a bot
 
 Bots live in `~/glyde-mm/<preset>/`. First-time setup is the `glyde-setup` skill. Explain in plain
-words and do the checks yourself.
+words and do the checks yourself. End every reply with **Your actions** and **TL;DR** (see
+`CLAUDE.md`).
 
 ## Hard rules
 

@@ -111,3 +111,39 @@ def test_bug_needs_a_title_and_redacts_attachments(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "Title: [bug] tp-sl: TP not attached" in result.stdout
     assert_clean(result.stdout)
+
+
+@pytest.fixture
+def clean_paper_dir(tmp_path):
+    bot = tmp_path / "home/glyde-mm/tight-ladder"
+    run_dir = bot / "paper/.glyde-mm/logs/run-1"
+    run_dir.mkdir(parents=True)
+    (bot / "paper/paper.yaml").write_text("# Founder preset: tight-ladder\nmode: paper\n")
+    (bot / "paper/paper.log").write_text("PAPER RESULT | outcome=stopped | quotes=20\n")
+    # The bot writes compact JSON lines.
+    (run_dir / "events.jsonl").write_text(
+        '{"event":"strategy_started"}\n{"event":"run_ended","outcome":"stopped"}\n'
+    )
+    return bot
+
+
+def test_a_run_that_ended_normally_is_not_a_bot_stop(clean_paper_dir, tmp_path):
+    env = {"GLYDE_API": "http://127.0.0.1:9", "HOME": str(tmp_path / "home")}
+    env["PATH"] = "/usr/bin:/bin"
+    untitled = run("--dry-run", "--what", "quotes vanished", str(clean_paper_dir), env=env)
+    assert untitled.returncode == 2
+    assert "--kind bug" in untitled.stderr
+    titled = run(
+        "--dry-run", "--area", "quote-refresh", "--title", "quotes vanished for 50s",
+        str(clean_paper_dir), env=env,
+    )  # fmt: skip
+    assert titled.returncode == 0, titled.stderr
+    assert "Title: [bug] quote-refresh: quotes vanished for 50s" in titled.stdout
+    assert "| Preset | `tight-ladder` |" in titled.stdout
+    assert "| Run outcome | `stopped` |" in titled.stdout
+
+
+def test_bot_stop_needs_a_bot_folder(tmp_path):
+    env = {"GLYDE_API": "http://127.0.0.1:9", "PATH": "/usr/bin:/bin"}
+    assert run("--kind", "bot-stop", "--dry-run", env=env, cwd=tmp_path).returncode == 2
+    assert run("--dry-run", "--title", "x", str(tmp_path), env=env).returncode == 2

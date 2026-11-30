@@ -7,7 +7,21 @@ description: Guide a person through a manual test pass of the Glyde trading app 
 
 The person clicks in Glyde (https://app.glyde.trade) and you guide, watch and write it all down.
 Use **their own small account** with tiny sizes. The minimum order is $10, so stay near that. Never
-take over their browser or wallet, and never ask for keys or seed phrases.
+take over their browser or wallet, and never ask for keys or seed phrases. End every reply with
+**Your actions** and **TL;DR** (see `CLAUDE.md`).
+
+## What it needs
+
+A Glyde account they can sign in to at https://app.glyde.trade with about $50 USDC in it. No API
+key or bot is needed. Ask first whether they have that. If not, say the checklist needs it, and
+offer what works without one:
+
+- Record the Glyde build and health (below) and show whether Glyde is up.
+- Look at the public BTC book together: `curl -s -X POST https://api.glyde.trade/v1/info -H
+  'content-type: application/json' -d '{"type":"l2Book","coin":"BTC"}'`.
+- A paper session of their bot (`~/glyde-mm/<preset>/paper.sh 90s`, from `glyde-setup`).
+
+Then stop; they say "run a test pass" again once the account is funded.
 
 ## Before starting
 
