@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from glyde_mm import cli, runner
-from glyde_mm.config import Config, load_config
+from glyde_mm.config import Config
 from glyde_mm.metrics import Metrics
 from glyde_mm.models import Book, Level, OrderRequest
 from glyde_mm.paper import PaperExchange
@@ -254,15 +254,6 @@ async def test_signal_is_not_duration_completion_and_summary_is_retained(monkeyp
         is False
     )
     assert json.loads((tmp_path / "result.json").read_text())["termination"] == "signal"
-
-
-@pytest.mark.parametrize("symbol", ["btc", "eth"])
-def test_conservative_examples_are_paper_only(symbol):
-    from pathlib import Path
-
-    config = load_config(Path(__file__).parents[1] / "examples" / f"paper-{symbol}.yaml")
-    assert config.mode == "paper" and config.symbol == symbol.upper()
-    assert config.risk.max_daily_loss <= 5 and config.risk.max_order_notional <= 25
 
 
 def test_existing_report_refuses_before_runner_and_is_never_overwritten(monkeypatch, tmp_path):

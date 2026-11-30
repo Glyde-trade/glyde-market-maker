@@ -1,73 +1,44 @@
 # Contributing
 
-Start with a small, reproducible paper experiment. No funded account or real signing/read
-credential should be needed to develop or test a contribution.
+For changes to the bot itself. Using the bots or testing Glyde? Start at the [README](README.md).
 
-## Questions and ideas
+## Set up and check
 
-When [GitHub Discussions](https://github.com/Glyde-trade/glyde-market-maker/discussions) is enabled,
-use it for setup questions, config comparisons and early strategy ideas. Until then, open a blank
-issue for a question. Use the **Bug report** or **Strategy request** issue forms for actionable work.
-Before proposing a new strategy, check the [chooser](docs/strategies.md#strategy-chooser),
-[config gallery](configs/gallery/README.md) and [risk FAQ](docs/risk-limits.md).
-
-A useful discussion includes the version, paper scenario and expected behavior. A backtest or paper
-result is not proof of profitability or live execution. Keep private account details out of posts.
-
-## Set up locally
-
-Use Python 3.11+ in a virtual environment:
+Python 3.11+ in a virtual environment (`uv venv -p 3.11 .venv` works where `python3 -m venv` is
+missing):
 
 ```sh
-git clone https://github.com/Glyde-trade/glyde-market-maker.git
-cd glyde-market-maker
-python3 -m venv .venv
-. .venv/bin/activate
+python3 -m venv .venv && . .venv/bin/activate
 python -m pip install -e '.[dev]'
+pytest -q -m "not offline_soak"
+ruff check . && ruff format --check . && mypy --strict src/glyde_mm
 ```
 
-On Debian/Ubuntu, install the matching `python3-venv` package if `ensurepip` is unavailable.
-See the [first-run tutorial](docs/first-market-maker.md) before changing a live configuration.
+Tests use fake One API servers (`glyde_mm.testing`) and need no network or credentials.
 
-## Make one focused change
+## Rules for a change
 
-Keep one behavior or documentation gap per PR. Explain the trigger, resulting behavior and scoped
-validation. Show a failing regression before a fix when practical; avoid weakening assertions.
-For strategy changes, use the shared `RiskManagedClient` and lifecycle rather than creating another
-signer, order coordinator or risk bypass. Cover outstanding exposure, stale inputs, cancellation
-and ambiguous original outcomes where your change touches them.
+- One behavior per PR. Show a failing regression before a fix when practical.
+- Use exact Decimal amounts, round to the market step, and go through the shared
+  `RiskManagedClient`; never add another signer, order coordinator or risk bypass.
+- Never commit keys, tokens, account data, run logs, built packages or test output.
+- Adapted algorithms need a public source revision, a compatible license and a NOTICE entry.
+- Releases bump the version in `pyproject.toml` and `src/glyde_mm/__init__.py`, add a
+  `CHANGELOG.md` entry, and push a matching `v<version>` tag.
 
-Use exact Decimal amounts, round to the market step, and test without network access using
-[`FakeOneApiServer`](docs/offline-testing.md). Keep logs and reports on their existing allowlists.
-Never commit keys, tokens, account data, run logs, generated packages or test output.
+## New action shapes need the Glyde order-shape contract
 
-Run the relevant tests while iterating, then check formatting. For example:
+A bot change that sends an action shape Glyde has not seen before must first pass the Glyde Prime
+order-shape contract. A new shape is a new action `type`, a new grouping, a new time-in-force, a
+trigger or reduce-only combination, or a new way of batching modifies or cancels. Glyde engineers
+add the shape to `SHAPES` in `services/prime/crates/prime-engine/tests/order_shape_contract.rs` in
+the Glyde repository and run:
 
 ```sh
-pytest -q tests/test_fake_one_api.py tests/test_runner.py
-ruff check .
-ruff format --check .
+cd services/prime && cargo test --locked -p prime-engine --test order_shape_contract
 ```
 
-CI runs the complete test suite and an isolated built-wheel install. Changes to packaging should
-also use the [package checks](docs/reference.md#package-releases).
-
-## Strategy and config submissions
-
-Gallery configs must remain paper-only, contain comments explaining their assumptions and keep
-explicit finite position, per-order notional, daily-loss and freshness limits. Do not include keys
-or account identifiers. Example prices and sizes are illustrative: venue minimums and current
-prices can still refuse them. Document any warmup or fixed price band.
-
-For adapted algorithms, include a public source revision, compatible license and the required
-NOTICE attribution. Explain differences from the original; do not imply upstream endorsement.
-
-## Report a problem safely
-
-A bug report should include `glyde-mm --version`, minimal steps, expected/actual behavior and the
-smallest relevant non-secret settings. `glyde-mm report <logdir>` provides a bounded support summary;
-review it before sharing. Never paste raw signed requests, authorization headers, credentials or
-private account information. Contact repository maintainers privately about a suspected security
-vulnerability rather than posting exploit details or secrets in a public issue.
-
-Opening a PR does not authorize a live trading test, deployment, release or credential use.
+The contract signs the shape through Glyde's engine, Hyperliquid adapter and signer, and fails if it
+would stop the adapter or halt trading for everyone. On 28 Nov 2026 a batchModify that only the
+signer refused did exactly that. If you can't run it, open an issue here asking for the check
+before merging.

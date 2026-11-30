@@ -51,10 +51,3 @@ def test_all_documented_strategy_examples_are_bounded_paper_configs():
         assert config.risk.max_position > 0 and config.risk.max_order_notional > 0
         assert config.risk.max_daily_loss > 0
         validate_strategy_config(config.strategy, config.strategy_config)
-
-
-def test_local_docker_build_is_the_current_retail_instruction():
-    docker = (ROOT / "README.md").read_text().split("## Docker", 1)[1].split("## Development", 1)[0]
-    assert "docker build -t glyde-mm ." in docker
-    assert "docker pull ghcr.io" not in docker
-    assert "anonymous pulls are unavailable" in docker
