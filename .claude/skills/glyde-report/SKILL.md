@@ -7,15 +7,22 @@ description: File a bug, bot stop, Glyde quirk or question as a GitHub issue on 
 
 Every bug, Glyde quirk and question goes to **GitHub issues on Glyde-trade/glyde-market-maker**,
 never Slack or DMs. Glyde's lead agent polls these issues and acts on them. File directly; don't
-wait to be asked. **This repo is public.**
+wait to be asked. **This repo is public.** End every reply with **Your actions** and **TL;DR**
+(see `CLAUDE.md`).
+
+Check the problem is real before reporting it: look at the logs first. If they don't show what the
+person describes (say, a fill that never happened), tell them what the logs say instead of filing.
 
 ## Steps
 
 1. **Preview, which also searches for duplicates.** Always start with `--dry-run`:
 
    ```bash
-   # a bot stopped or misbehaved
+   # a bot stopped with an error (live or paper)
    bash scripts/report-bug.sh --dry-run --what "<what happened>" --expected "<what should have>" ~/glyde-mm/<preset>
+   # a bot misbehaved but didn't stop (the folder still attaches its preset, events and logs)
+   bash scripts/report-bug.sh --dry-run --kind bug --area <part> --title "<short summary>" \
+     --what "..." --expected "..." ~/glyde-mm/<preset>
    # a Glyde app or API bug (e.g. from a test pass)
    bash scripts/report-bug.sh --dry-run --kind bug --area <flow> --title "<short summary>" \
      --what "..." --expected "..." --when "<UTC time>" [--attach <log file>]
@@ -31,8 +38,10 @@ wait to be asked. **This repo is public.**
    Open a new issue only for a different problem (`--comment new`).
 4. **Post:** run the same command with `--yes` instead of `--dry-run`. Give the person the issue link.
 
-If `gh` isn't logged in, nothing is posted. Run `gh auth login` with the person, or give them the
-saved file and the new-issue link that the script printed.
+If `gh` isn't logged in, nothing is posted and the duplicate search is skipped. Log in with the
+person (step 3 of `glyde-setup`: you run `gh auth login --web` and they approve the code in their
+browser), then post. If they'd rather not, give them the saved file and the new-issue link that the
+script printed.
 
 ## Titles
 

@@ -3,7 +3,8 @@
 #
 #   bash scripts/report-bug.sh [options] [bot-dir]
 #
-#   --kind bot-stop|bug|question  bot-stop (default with a bot dir) builds its title from the error
+#   --kind bot-stop|bug|question  bot-stop (default when the bot dir's run stopped with an error)
+#                      builds its title from the error; a bug with a bot dir still attaches its logs
 #   --title TEXT       short summary (required for bug and question)
 #   --area TEXT        what part of Glyde, e.g. orders, tp-sl, rfq, deposits (bug/question titles)
 #   --what TEXT        what happened          --expected TEXT   what should have happened
@@ -59,12 +60,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ -z "$dir" && -f ./live.yaml ]]; then dir="$PWD"; fi
-if [[ -z "$kind" ]]; then if [[ -n "$dir" ]]; then kind=bot-stop; else kind=bug; fi; fi
-case "$kind" in bot-stop|bug|question) ;; *) echo "--kind must be bot-stop, bug or question" >&2; exit 2 ;; esac
-if [[ "$kind" == bot-stop && ! -f "$dir/live.yaml" && ! -f "$dir/paper/paper.yaml" ]]; then
+case "$kind" in ""|bot-stop|bug|question) ;; *) echo "--kind must be bot-stop, bug or question" >&2; exit 2 ;; esac
+if [[ -n "$dir" && ! -f "$dir/live.yaml" && ! -f "$dir/paper/paper.yaml" ]]; then
+  echo "$dir isn't a bot folder; use one like ~/glyde-mm/tight-ladder" >&2; exit 2
+fi
+if [[ "$kind" == bot-stop && -z "$dir" ]]; then
   echo "A bot-stop report needs your bot folder, e.g. ~/glyde-mm/tight-ladder" >&2; exit 2
 fi
-if [[ "$kind" != bot-stop && -z "$title" ]]; then echo "--title is required for $kind" >&2; exit 2; fi
 
 version="$(glyde-mm --version 2>/dev/null || echo 'not installed')"
 build="$(curl -fsS -m 10 "$API/api/version" 2>/dev/null | cut -c1-200 || echo unreachable)"
@@ -94,6 +96,20 @@ if [[ -n "$dir" ]]; then
   settings="$(sed -n '/^strategy:/,$p' "$config" || true)"
 fi
 
+# With a bot folder and no --kind, only a real stop is a bot-stop; a run that ended normally
+# but misbehaved is a bug about that bot, which needs its own title.
+if [[ -z "$kind" ]]; then
+  if [[ -z "$dir" ]]; then
+    kind=bug
+  elif [[ -n "$error_line" || ! "$outcome" =~ ^(stopped|still running or incomplete)$ ]]; then
+    kind=bot-stop
+  else
+    kind=bug
+    [[ -n "$title" ]] || { echo "This bot didn't stop with an error (outcome: $outcome). Describe what looked wrong with --kind bug --area <part> --title \"<short summary>\"." >&2; exit 2; }
+  fi
+fi
+if [[ "$kind" != bot-stop && -z "$title" ]]; then echo "--title is required for $kind" >&2; exit 2; fi
+
 if [[ "$kind" == bot-stop ]]; then
   signature="$(printf '%s' "${error_line:-$outcome}" | redact | sed -E 's/.*(Unable to run: |Error: )//' | cut -c1-90)"
   title="[bot-stop] ${preset}: ${signature:-$outcome}"
@@ -110,7 +126,9 @@ if [[ -z "$what" && "$dry_run" == 0 && "$yes" == 0 && -t 0 ]]; then
 fi
 
 fence() { echo "<details><summary>$1</summary>"; echo; echo '```'"${3:-}"; printf '%s\n' "$2"; echo '```'; echo "</details>"; }
-body_file="$(mktemp "${TMPDIR:-/tmp}/glyde-issue.XXXXXX")"
+# Drafts live next to the bots, where a non-developer can find them again.
+mkdir -p "$HOME/glyde-mm/reports"
+body_file="$(mktemp "$HOME/glyde-mm/reports/issue-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
 {
   echo "| | |"; echo "|---|---|"
   echo "| Kind | $kind |"

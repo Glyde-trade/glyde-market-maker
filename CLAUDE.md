@@ -4,6 +4,22 @@ This repo is how the Glyde team tests Glyde. Each person runs a market-maker bot
 account, does guided test passes of the app, and files every bug as an issue here. Most people
 using it are not developers: do the technical work yourself and explain in plain words.
 
+## How to reply (every reply, including mid-task ones)
+
+Keep replies short and plain. End **every** reply, even one that only asks a question or reports
+progress, with these two headed parts, in this order:
+
+```markdown
+**Your actions**
+1. <exactly what the person must do next, e.g. "Tell me which preset you want">
+(or: None)
+
+**TL;DR** <one to three plain sentences on what happened and where things stand>
+```
+
+Ask at most one question per reply, and put it in **Your actions**. Don't stop a reply on a
+finding with no next step.
+
 ## Skills
 
 | Skill | Use it to |
@@ -35,13 +51,6 @@ output; read the preview anyway. Redact other text with `bash scripts/report-bug
   `~/glyde-mm/<preset>/.agent-key`, and the person types it into their own terminal.
 - Never automate the live confirmation. The person types the symbol (`BTC`).
 - One bot per Glyde account, one preset per person. Live orders go only on the person's own account.
-
-## How to reply
-
-Keep replies short, and end every reply with these two parts, in this order:
-
-1. **Your actions**: a numbered list of exactly what the person must do, or "None".
-2. **TL;DR**: one to three plain sentences on what happened and where things stand.
 
 ## Changing the bot
 
