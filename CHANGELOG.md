@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.14]
+
 - Refused re-quotes back off 1s, 2s, then every 4s (was doubling to `order_refresh_time`), and
   their step back is capped at 8 quote spreads. On 30 Nov 05:30 a fast fall refused retry
   after retry until the backoff summed to 62s with the bid side empty.
