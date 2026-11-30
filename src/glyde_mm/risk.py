@@ -132,13 +132,22 @@ def venue_proves_closed(
     requests: Sequence[CancelRequest],
     open_orders: Sequence[OpenOrder],
     history: Sequence[HistoricalOrder],
+    never_placed: frozenset[str] = frozenset(),
 ) -> bool:
-    """True when no request is open and each has a terminal historicalOrders status."""
+    """True when no request is open and each has a terminal historicalOrders status.
+
+    A request known only by a cloid in never_placed (Glyde answered unknownOid for it) never
+    rested, so it needs no history row.
+    """
 
     def closed(request: CancelRequest) -> bool:
-        return not any(_matches(request, order) for order in open_orders) and any(
-            _matches(request, order) and terminal_order_status(order.status) for order in history
-        )
+        if any(_matches(request, order) for order in open_orders):
+            return False
+        rows = [order for order in history if _matches(request, order)]
+        if not rows:
+            cloid = (request.client_order_id or "").lower()
+            return request.order_id is None and cloid in never_placed
+        return any(terminal_order_status(order.status) for order in rows)
 
     return all(closed(request) for request in requests)
 
@@ -360,13 +369,18 @@ class RiskGuard:
             raise
 
     def resolve_cancel_latch(
-        self, open_orders: Sequence[OpenOrder], history: Sequence[HistoricalOrder]
+        self,
+        open_orders: Sequence[OpenOrder],
+        history: Sequence[HistoricalOrder],
+        never_placed: frozenset[str] = frozenset(),
     ) -> bool:
         """Clear a durable cancel latch only when the venue proves every original terminal."""
         record = self._execution
         if record is None or record["reason"] != "cancel_outcome_unknown":
             return False
-        if not venue_proves_closed(self.execution_cancellations(None), open_orders, history):
+        if not venue_proves_closed(
+            self.execution_cancellations(None), open_orders, history, never_placed
+        ):
             return False
         halted, self.halted = self.halted, "daily_loss" if self._loss_halted_at_load else None
         try:

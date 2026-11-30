@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.20]
+
+- A prior run's cancel latch no longer blocks every start when it names a placement Glyde never
+  saw: a cloid-only original absent from openOrders and historicalOrders counts as closed once
+  orderStatus answers unknownOid twice, 5s apart. On 30 Nov 17:32 a placement refused during
+  ADAPTER_INACTIVE left such a latch and the bot exited on each start until systemd gave up.
+
 ## [0.7.19]
 
 - A refused side's retries stay within 8 quote spreads of the live target: refusals that are not
