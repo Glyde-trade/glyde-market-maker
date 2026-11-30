@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- `replace_all` under `max_quote_actions_per_minute` no longer empties the book: when cancelling
+  every quote would leave no budget to re-place them, the refresh replaces them in pairs that fit
+  (as `changed_levels` does). The founder `tight-ladder` config (12 levels, cap 20) sat with no
+  quotes for 30-50s after each refresh.
+
 ## [0.7.14]
 
 - Refused re-quotes back off 1s, 2s, then every 4s (was doubling to `order_refresh_time`), and

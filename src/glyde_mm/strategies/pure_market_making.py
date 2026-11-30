@@ -561,9 +561,6 @@ class PureMarketMakingStrategy:
                 if self.config.quote_refresh == "changed_levels":
                     await self._refresh_changed_levels(now)
                     return
-                if self._action_budget() < len(self._active):
-                    self._wait_for_action_budget()
-                    return
                 if (
                     book is not None
                     and self._active
@@ -588,6 +585,11 @@ class PureMarketMakingStrategy:
                     ):
                         self._last_refresh = now
                         return
+                if self._action_budget() < 2 * len(self._active):
+                    # Cancelling every quote would leave no budget to re-place them, emptying the
+                    # book until the minute frees: replace them in pairs that fit instead.
+                    await self._refresh_changed_levels(now)
+                    return
                 await self._cancel_active()
                 if self.blocked:
                     return
