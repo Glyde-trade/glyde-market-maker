@@ -35,7 +35,7 @@ from .dashboard import SnapshotPublisher
 from .live_state import LiveStateClient, StreamFault
 from .market_preflight import require_preflight
 from .metrics import Metrics
-from .models import Book, CancelRequest, is_bot_order
+from .models import Book, CancelRequest, OrderRequest, OrderResult, is_bot_order
 from .paper import PaperExchange
 from .paper_result import PaperResult
 from .preflight import check_live_exposure
@@ -481,6 +481,13 @@ async def _run_session(
             ready = await probe() if probe is not None else None
             return engine_unavailable(error) if ready is None else not ready
 
+        def log_refusal(order: OrderRequest, result: OrderResult) -> None:
+            journal.emit("order_refused", code=result.code, side=order.side)
+            report(
+                f"{config.mode.upper()} {order.symbol}: {order.side} {order.price} refused "
+                f"{result.code or 'without a code'}: {result.error}"
+            )
+
         managed = RiskManagedClient(
             raw,
             guard,
@@ -493,6 +500,7 @@ async def _run_session(
             proof_window_seconds=float(config.risk.max_stale_pause_seconds),
             engine_halted=engine_halted,
             halt_window_seconds=float(config.risk.max_engine_halt_seconds),
+            on_refusal=log_refusal,
         )
         strategies: dict[str, Strategy] = {}
         stream: AsyncGenerator[JsonObject, None] | None = None

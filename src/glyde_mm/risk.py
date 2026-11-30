@@ -625,8 +625,11 @@ class RiskManagedClient:
         proof_window_seconds: float = 0.0,
         engine_halted: Callable[[BaseException | None], Awaitable[bool]] | None = None,
         halt_window_seconds: float = 0.0,
+        on_refusal: Callable[[OrderRequest, OrderResult], object] | None = None,
     ) -> None:
         self.isolate_stale_markets = isolate_stale_markets
+        # Told of each order Glyde refused, with its code and reason, for the run's logs.
+        self.on_refusal = on_refusal
         # Venue read proving cancels terminal when a receipt is missing or late.
         self.order_proof = order_proof
         self.proof_window_seconds = proof_window_seconds
@@ -975,6 +978,10 @@ class RiskManagedClient:
                         if result.status == "filled":
                             self.guard.account_state = None
                 self.guard.finish_execution(owned)
+                if self.on_refusal is not None:
+                    for order, result in zip(prepared, results, strict=True):
+                        if result.status == "rejected":
+                            self.on_refusal(order, result)
                 if self.metrics:
                     self.metrics.count(
                         "quotes_placed", sum(r.status in {"resting", "filled"} for r in results)
