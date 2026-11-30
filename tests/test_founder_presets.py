@@ -58,3 +58,15 @@ def test_presets_use_varied_logic():
         reference = "reference_source: hyperliquid" in text
         signatures.add((strategy, reference))
     assert len(signatures) >= 5
+
+
+@pytest.mark.parametrize("path", PRESETS, ids=lambda p: p.stem)
+def test_setup_paper_copy_loads_without_account_details(path, tmp_path):
+    # founder-setup.sh --paper only flips the mode and fills the grid band; no owner, vault or key.
+    text = path.read_text().replace("mode: live", "mode: paper", 1)
+    text = text.replace("REPLACE_LOWER_PRICE", "57000").replace("REPLACE_UPPER_PRICE", "61000")
+    out = tmp_path / "paper.yaml"
+    out.write_text(text)
+    config = load_config(out)
+    assert config.mode == "paper" and config.symbol == "BTC"
+    validate_strategy_config(config.strategy, config.strategy_config)

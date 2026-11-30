@@ -1,81 +1,56 @@
 ---
 name: glyde-bot
-description: Set up, start, check, diagnose and bug-report a glyde-mm market-maker bot on Glyde's live BTC book. Use when someone asks to run a Glyde market-maker bot, why their Glyde bot stopped or the book looks empty, or to report a glyde-mm bug.
+description: Run, check and stop a glyde-mm market-maker bot on Glyde's live BTC book. Use when someone asks to start or stop their bot, whether it is working, why it stopped, or why the Glyde book looks empty.
 ---
 
-# Running and reporting glyde-mm bots on Glyde
+# Run, check and stop a bot
 
-People using this are usually Glyde team members, often not engineers. Explain in plain words,
-do the technical work yourself, and never print secret values.
+Bots live in `~/glyde-mm/<preset>/`. First-time setup is the `glyde-setup` skill. Explain in plain
+words and do the checks yourself.
 
 ## Hard rules
 
-- **Never handle the agent private key in chat or logs.** It lives in `~/glyde-mm/<preset>/.agent-key`
-  (chmod 600). Read it only into `GLYDE_API_PRIVATE_KEY` inside a command; never `cat` it to output.
-- **Never automate the live confirmation.** `glyde-mm run` asks the person to type the symbol
-  (`BTC`, capitals). Don't pipe or `expect` it. Open the bot in a terminal they can type in.
-- **One bot per Glyde account.** Every bot tags orders `gmm1` and cancels all tagged orders on its
-  account at startup and reconnect, so two bots on one account cancel each other. Each person runs
-  a different preset on their own account.
-- **Ask before posting** an issue or comment: the repo is public.
+- **Never read or print the key.** `~/glyde-mm/<preset>/.agent-key` is only ever loaded inside
+  `start.sh` and `stop.sh`. Never `cat` it.
+- **Never automate the live confirmation.** `start.sh` asks the person to type `BTC`. They run
+  it in their own terminal; don't pipe, `expect` or background it.
+- **One bot per Glyde account.** Every bot cancels all `gmm1`-tagged orders on its account at
+  startup and on reconnect, so two bots on one account cancel each other.
 
-## Set up and start
+## Start and stop
 
-```bash
-bash scripts/founder-setup.sh            # menu of presets; or pass one, e.g. tight-ladder
-~/glyde-mm/<preset>/start.sh             # preflight + run; person types BTC within 5 minutes
-~/glyde-mm/<preset>/stop.sh              # from another terminal; cancels the bot's own orders
-```
+| Do | Command |
+|---|---|
+| Start (person runs it, types `BTC`) | `~/glyde-mm/<preset>/start.sh` |
+| Stop from another terminal (cancels the bot's own orders, keeps the position) | `~/glyde-mm/<preset>/stop.sh` |
+| Paper session, no key | `~/glyde-mm/<preset>/paper.sh 10m` |
+| Update to the latest version | `bash scripts/founder-setup.sh <preset>` (keeps the key) |
 
-Presets (`configs/founders/`): `tight-ladder`, `hl-anchored`, `adaptive-vol`, `inventory-shy`,
-`grid-wall`, `deep-book`. Each one uses different logic on a different part of the book; see
-`docs/founders.md`. If two people pick the same one, steer the second to another.
+A preflight PASS lasts 5 minutes. If they missed the prompt or typed lowercase, they run `start.sh` again.
 
-A preflight PASS expires after 5 minutes. If the person missed it, just run `start.sh` again.
-Lowercase `btc` is refused; same fix.
-
-## Check on a running bot
-
-Everything is under `~/glyde-mm/<preset>/`:
+## Check on it
 
 | What | Where |
 |---|---|
-| Live status and current quotes | `.glyde-mm/logs/run-<id>/dashboard.json` (`status`, `quotes`, `inventory`, `risk_stop`) |
-| Event history | `.glyde-mm/logs/run-<id>/events.jsonl` (`strategy_started`, `disconnected`, `reconnected`, `run_ended` + `outcome`) |
-| Terminal output | `run.log` (recorded by `start.sh`) |
-| Glyde engine health | `curl -s https://api.glyde.trade/v1/health` → `state` READY or PROJECTION_UNAVAILABLE + reason |
-| What is really on the book | `POST https://api.glyde.trade/v1/info` `{"type":"openOrders","user":"<owner address>"}` |
+| Is it running, and what is it quoting | `~/glyde-mm/<preset>/.glyde-mm/logs/run-<newest>/dashboard.json` (`status`, `quotes`, `risk_stop`) |
+| What happened | `.../run-<newest>/events.jsonl` (`strategy_started`, `disconnected`, `reconnected`, `run_ended` + `outcome`) |
+| The terminal output | `~/glyde-mm/<preset>/run.log` |
+| Glyde health | `curl -s https://api.glyde.trade/v1/health` (`state` should be `READY`) |
+| What Glyde actually has | `curl -s -X POST https://api.glyde.trade/v1/info -H 'content-type: application/json' -d '{"type":"openOrders","user":"<owner>"}'` (owner from `live.yaml`) |
 
-`dashboard.json` is what the bot believes; `openOrders` is what Glyde has. When they disagree,
-trust Glyde. Use the **owner** address for `openOrders`, not the vault.
+`dashboard.json` is what the bot believes and `openOrders` is what Glyde has. When they disagree,
+trust Glyde and report the mismatch.
 
-## Reading common situations
+## What it means
 
 | You see | Meaning | Do |
 |---|---|---|
-| `stream disconnected ...; quotes retired, reconnecting` then `reconnected` | Normal drop, bot recovered | Nothing |
-| health `PROJECTION_UNAVAILABLE` / `ENGINE_NOT_READY` / `NATIVE_READ_UNAVAILABLE`, book empty | Glyde-side outage; bot waits (up to `engine_halt` seconds) | Wait; report only if it lasts long or the bot doesn't resume after READY |
-| `quoting paused (stale BTC)` | No fresh book; pauses until data returns | Nothing unless it persists while health is READY |
-| `run_ended` with `transport_error`, `risk_stop`, or `Unable to run: ...` | The bot stopped | Note the error, restart with `start.sh`, then file a bug if it is new |
-| Fewer orders on one side | Inventory skew shrank that side under the $10 minimum, or post-only orders would have crossed | Usually fine; if a side stays thin, report with the preset name |
-| `order history proves N late-receipt cancel(s) closed` | Startup cleanup of old orders | Nothing |
+| `stream disconnected ...` then `reconnected` | A normal drop that recovered | Nothing |
+| health `PROJECTION_UNAVAILABLE` / `ENGINE_NOT_READY` / `NATIVE_READ_UNAVAILABLE` | Glyde outage; the bot pulls its quotes and waits | Wait; report it if it lasts over 10 minutes or the bot doesn't resume after `READY` |
+| `quoting paused (stale BTC)` | No fresh prices for a moment | Nothing, unless it lasts while health is `READY` |
+| `Unable to run: ...`, or `run_ended` with `risk_stop` / `transport_error` | The bot stopped | Report it with `glyde-report`, then restart with `start.sh` |
+| One side thinner | Inventory skew shrank orders below $10, or post-only orders would have crossed | Usually fine; report it if it lasts |
+| Order history `internalCancel` | Glyde cancelled it (venue failure or halt) | Report it |
 
-Order history statuses from Glyde: `canceled` (by the bot), `filled`, and `internalCancel`, which
-means Glyde cancelled it for a venue failure or engine halt. That last one is worth a report.
-
-## Report a bug
-
-```bash
-bash scripts/report-bug.sh ~/glyde-mm/<preset>
-```
-
-It asks the person for one sentence on what they saw, builds a redacted issue (version, preset,
-outcome, recent events, `run.log` tail, health, settings), searches open issues with the same error,
-and offers to comment on the existing one instead of opening a duplicate. Show the person the
-preview and get their yes before it posts. Titles follow `[bot-stop] <preset>: <error>`.
-
-One issue per distinct failure. If the same error is already open, add a comment there with the new
-occurrence; don't open another. Glyde outages that recover on their own don't need an issue unless
-they keep happening or the bot fails to resume.
-
-If `gh` isn't logged in, the script saves the issue text and prints the new-issue link to paste into.
+Every stop or error that isn't a normal reconnect gets reported. `glyde-report` checks for an
+existing issue first.

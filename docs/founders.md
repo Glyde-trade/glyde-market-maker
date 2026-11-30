@@ -25,37 +25,40 @@ book fills up because each founder adds their own account's budget. Glyde needs 
 few hundred dollars more than the resting size in the account. Losses are expected to be small;
 each preset has a $15 daily-loss stop and a position cap.
 
-## 1. Get your Glyde account details
-
-You need three things from Glyde:
-
-1. **Owner address**: the wallet you log in to Glyde with (starts with `0x`).
-2. **API wallet (agent) key**: create and approve a dedicated API wallet for the bot in Glyde, with
-   an expiry, and save its private key somewhere safe. This key can trade but can't withdraw.
-3. **Vault address**: the address Glyde assigns to your account for API trading (also `0x…`).
-
-Deposit funds into the account before starting.
-
-## 2. Set up
+## 1. Try it in paper mode (no account needed)
 
 ```sh
 git clone https://github.com/Glyde-trade/glyde-market-maker.git
 cd glyde-market-maker
-bash scripts/founder-setup.sh
+bash scripts/founder-setup.sh --paper <preset>
+~/glyde-mm/<preset>/paper.sh 90s
 ```
 
-The script:
+This installs `glyde-mm` (with pipx, uv or Homebrew) and runs the preset on real Glyde prices with
+simulated orders. It ends with `PAPER RESULT | outcome=stopped | termination=duration_elapsed`.
 
-- installs `glyde-mm` with `pipx` (installing pipx through Homebrew if needed),
-- asks which preset you want,
-- asks for your owner and vault addresses,
-- asks for the API wallet key with typing hidden, and saves it to `~/glyde-mm/<preset>/.agent-key`
-  (only your user can read it),
-- writes `~/glyde-mm/<preset>/live.yaml`, `start.sh` and `stop.sh`,
-- runs a read-only preflight against Glyde and says whether you're ready.
+## 2. Get an API key and go live
+
+In Glyde (https://app.glyde.trade) open **Settings → API keys**:
+
+1. **Generate API key** (name it `market-maker`, keep the 30-day expiry). Glyde shows its private
+   key once; keep that page open or save the key in a password manager. The key can trade but
+   can't withdraw.
+2. Under **Bot settings**, copy the **Account (user)** and **Vault address** (public addresses).
+3. Deposit funds into the account.
+
+Then, in your own terminal (not in a chat):
+
+```sh
+bash scripts/founder-setup.sh <preset>
+```
+
+It asks for the two addresses (or reads `GLYDE_OWNER` and `GLYDE_VAULT`) and for the private key
+with typing hidden. It saves the key only to `~/glyde-mm/<preset>/.agent-key` (readable only by
+you), writes `live.yaml`, `start.sh` and `stop.sh`, and runs a read-only preflight against Glyde.
 
 For `grid-wall` it centres the grid on the current price. Re-run the script any time to re-centre
-the grid, change preset, or pick up the latest version.
+the grid, change preset, or pick up the latest version; it keeps the saved key.
 
 ## 3. Start, check, stop
 
@@ -90,17 +93,15 @@ shrank some orders below Glyde's $10 minimum.
 
 ## 5. Report a bug
 
+Every bug, stop or question goes in an issue on this repo, never in Slack or DMs:
+
 ```sh
 bash scripts/report-bug.sh ~/glyde-mm/<preset>
 ```
 
-Type one sentence about what you saw. The script shows you exactly what it will post (addresses and
-keys are redacted), checks whether the same error already has an open issue, and asks before posting
-to this public repo. Add to an existing issue rather than opening a duplicate. Glyde outages that
-recover on their own don't need a report unless they keep happening.
-
-If you use Claude Code, open it in the repo folder and ask it to report the bug; the bundled
-[`glyde-bot` skill](../.claude/skills/glyde-bot/SKILL.md) does the same steps.
+The script redacts keys, addresses and balances, shows you exactly what it will post, checks for
+an open issue with the same error, and asks before posting. Add to an existing issue rather than
+opening a duplicate. With Claude Code, just ask it to report the bug (the `glyde-report` skill).
 
 ## When preflight doesn't pass
 
@@ -111,5 +112,5 @@ If you use Claude Code, open it in the repo folder and ask it to report the bug;
 | Key or account errors | Check the owner and vault addresses, and that the API wallet is approved and not expired |
 | `PROJECTION_UNAVAILABLE` / `ENGINE_NOT_READY` | Glyde is down for the moment. Try again in a few minutes |
 
-More detail: [troubleshooting](troubleshooting.md), [risk limits](risk-limits.md) and the
+More detail: [operations, troubleshooting and risk limits](operations.md) and the
 [strategy and config reference](strategies.md).

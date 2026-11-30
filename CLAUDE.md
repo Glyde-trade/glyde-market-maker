@@ -1,30 +1,49 @@
 # glyde-market-maker: agent instructions
 
-This repo is the Glyde team's market-maker bots and the team's bug channel for Glyde testing. Most
-people using it are not engineers. Start with [README.md](README.md) and [docs/founders.md](docs/founders.md);
-the [`glyde-bot` skill](.claude/skills/glyde-bot/SKILL.md) covers running, checking and reporting bots.
+This repo is how the Glyde team tests Glyde. Each person runs a market-maker bot on their own
+account, does guided test passes of the app, and files every bug as an issue here. Most people
+using it are not developers: do the technical work yourself and explain in plain words.
 
-## How to reply
+## Skills
 
-People won't read long monologues. Keep replies short, and end every reply with these two parts, in
-this order:
+| Skill | Use it to |
+|---|---|
+| [`glyde-setup`](.claude/skills/glyde-setup/SKILL.md) | Set someone up from zero ("set me up"): install, paper session, API key, go live small |
+| [`glyde-bot`](.claude/skills/glyde-bot/SKILL.md) | Start, check and stop a bot, and read what it says |
+| [`glyde-tester`](.claude/skills/glyde-tester/SKILL.md) | Run a guided test pass of the Glyde app and record the results |
+| [`glyde-report`](.claude/skills/glyde-report/SKILL.md) | File a bug, bot stop or question as an issue (redacted, de-duplicated) |
 
-1. **Your actions**: a numbered list of exactly what the person must do (type BTC in a tab, close
-   tabs, approve something). Write "None" if there's nothing.
-2. **TL;DR**: one to three plain sentences on what happened and where things stand.
+## Report everything as issues here
 
-## Report everything as issues on this repo
+- Every bug, Glyde quirk and question for Glyde's engineers goes in **GitHub issues on
+  Glyde-trade/glyde-market-maker**. Never use Slack, DMs or the private Glyde repo. Glyde's lead
+  agent polls these issues and follows up there.
+- File directly without asking first, using `scripts/report-bug.sh` (the `glyde-report` skill).
+  One issue per problem: comment on a matching open issue instead of opening a duplicate.
+- Labels: `bug`, `question`, `needs-info` (waiting on the reporter), `triaged` and
+  `fixed-in-release` (set by the lead).
 
-- Bugs, Glyde behavior the bots run into, and requests or questions for Glyde's engineers go in
-  **GitHub issues on Glyde-trade/glyde-market-maker**. Don't route them through Slack or DMs, and
-  don't use the private Glyde repo. Glyde's engineering agents poll these issues and follow up.
-- Open them directly; you don't need to ask first. One issue per distinct problem: search open
-  issues and comment on a match instead of opening a duplicate. Use `bash scripts/report-bug.sh
-  <bot dir>` for bot stops; titles follow `[bot-stop] <preset>: <error>`.
-- **This repo is public.** Never post keys, read credentials, signed requests, account or vault
-  addresses, balances, or private Glyde source. Redact before posting.
+## Redaction: this repo is public
+
+Never post private keys, API keys, read tokens, signed payloads or signatures, wallet, account or
+vault addresses, balances, seed phrases, or private Glyde source. `report-bug.sh` redacts its
+output; read the preview anyway. Redact other text with `bash scripts/report-bug.sh --redact`.
 
 ## Hard rules for bots
 
-- Never print or paste an agent private key. Never automate the live confirmation (the person types
-  the symbol). One bot per Glyde account.
+- Never ask for, read, print or paste an API private key. It lives only in
+  `~/glyde-mm/<preset>/.agent-key`, and the person types it into their own terminal.
+- Never automate the live confirmation. The person types the symbol (`BTC`).
+- One bot per Glyde account, one preset per person. Live orders go only on the person's own account.
+
+## How to reply
+
+Keep replies short, and end every reply with these two parts, in this order:
+
+1. **Your actions**: a numbered list of exactly what the person must do, or "None".
+2. **TL;DR**: one to three plain sentences on what happened and where things stand.
+
+## Changing the bot
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Keep the `glyde-mm` CLI and config format compatible:
+the team's live bots run released versions of this package.
