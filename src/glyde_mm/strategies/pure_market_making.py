@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -273,7 +274,9 @@ class PureMarketMakingStrategy:
         self._last_band: tuple[bool, bool] | None = None
         self._last_tick = -math.inf
         self._fill_generation = 0
-        self._filled: set[str] = set()  # Tracked orders a fill touched; replaced at once.
+        # Fill evidence per tracked order: its filled quantity and the trades counted toward it.
+        self._filled: dict[str, Decimal] = {}
+        self._filled_trades: set[tuple[str, str | None]] = set()
         self._ping_pong_side: str | None = None
         self._ping_fills: set[tuple[str, str]] = set()
         self._needs_refresh = False
@@ -384,8 +387,10 @@ class PureMarketMakingStrategy:
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             # Fill callbacks trigger a fresh account read; they never release tracked orders.
-            if fill.order_id in self._active:
-                self._filled.add(fill.order_id)
+            trade = fill.order_id, fill.trade_id
+            if fill.order_id in self._active and trade not in self._filled_trades:
+                self._filled_trades.add(trade)
+                self._filled[fill.order_id] = self._filled.get(fill.order_id, ZERO) + fill.quantity
             self._fill_generation += 1
             self._needs_refresh = True
 
@@ -460,7 +465,7 @@ class PureMarketMakingStrategy:
         for oid in order_ids:
             self._active.pop(oid, None)
             self._placed_at.pop(oid, None)
-            self._filled.discard(oid)
+            self._forget_fills(oid)
 
     def _record_actions(self, count: int) -> None:
         self._action_times.extend([self.context.clock()] * count)
@@ -569,6 +574,19 @@ class PureMarketMakingStrategy:
                 self.blocked = True
                 raise
 
+    def _forget_fills(self, oid: str) -> None:
+        self._filled.pop(oid, None)
+        self._filled_trades = {row for row in self._filled_trades if row[0] != oid}
+
+    def _release_filled(self) -> None:
+        """A fully filled order rests no longer: release it without spending a cancel on it."""
+        for oid, filled in list(self._filled.items()):
+            order = self._active.get(oid)
+            if order is not None and filled >= order.quantity:
+                del self._active[oid]
+                self._placed_at.pop(oid, None)
+                self._forget_fills(oid)
+
     async def _refresh_changed_levels(self, now: float) -> None:
         """Keep quotes still close to their target level; cancel and place only the rest."""
         account = await self.context.client.account()
@@ -582,16 +600,16 @@ class PureMarketMakingStrategy:
         generation = self._fill_generation
         wanted = list(self.quotes(book, account))
         tolerance = self.config.price_refresh_tolerance
-        stale = []
+        self._release_filled()
+        stale, must_go = [], set()
         for oid, order in self._active.items():
             match = None
             age = now - self._placed_at.get(oid, now)
-            # A filled order matches its level yet rests no longer (or only partly): replace it.
-            if (
-                oid not in self._filled
-                and age < self.config.max_order_age
-                and not self._order_must_go(order, mid)
-            ):
+            if oid in self._filled or age >= self.config.max_order_age:
+                must_go.add(oid)  # Partly filled or too old: it goes whatever the budget.
+            elif self._order_must_go(order, mid):
+                must_go.add(oid)
+            else:
                 match = next(
                     (
                         target
@@ -609,7 +627,37 @@ class PureMarketMakingStrategy:
                 stale.append(oid)
             else:
                 wanted.remove(match)
+        # An empty level (its quote filled or was pulled) is placed first: a side of the book
+        # left empty costs more than a resting quote's stale price. Alo never self-crosses.
+        replacing = Counter(self._active[oid].side for oid in stale)
+        empty = []
+        for target in wanted:
+            if replacing[target.side] > 0:
+                replacing[target.side] -= 1
+            else:
+                empty.append(target)
+        if empty:
+            first = empty[: max(int(min(self._action_budget(), len(empty))), 0)]
+            await self._place(first, now, generation)
+            if self.blocked:
+                return
+            for target in first:
+                wanted.remove(target)
         budget = self._action_budget()
+        if len(stale) + len(wanted) > budget:
+            # Short of budget, a quote that is only re-priced keeps resting until its cancel and
+            # replacement both fit; one that must go is cancelled now.
+            keep = [oid for oid in stale if oid not in must_go]
+            stale = [oid for oid in stale if oid in must_go]
+            if keep:
+                kept = Counter(self._active[oid].side for oid in keep)
+                remaining = []
+                for target in reversed(wanted):
+                    if kept[target.side] > 0:
+                        kept[target.side] -= 1
+                    else:
+                        remaining.append(target)
+                wanted = remaining[::-1]
         if len(stale) > budget:
             # Cancels come first; place nothing until every moved quote is gone.
             await self._cancel(stale[: max(int(budget), 0)])
@@ -673,6 +721,7 @@ class PureMarketMakingStrategy:
             await self.context.client.cancel_all(self.context.symbol)
             self._active.clear()
             self._filled.clear()
+            self._filled_trades.clear()
             self._placed_at.clear()
             self._ping_fills.clear()
             self._active_since = None

@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- Fills no longer use up the quote action cap. On 0.7.7 in prod, most fills still waited ~61s
+  for their re-quote: inventory skew moved both quotes after each fill, so a fill cost four
+  entries, and two quick fills spent `max_quote_actions_per_minute` 10. Now a fully filled
+  order is released without a cancel, an empty level is placed before any re-price, and a quote
+  that is only re-priced keeps resting until its cancel and replacement both fit the budget. A
+  quote that must go (inside the minimum spread, past its age, or partly filled) still goes at
+  once.
+
 ## [0.7.7]
 
 - A quote that fills is replaced on the next tick. With `quote_refresh: changed_levels`, a filled
