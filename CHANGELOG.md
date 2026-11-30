@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- Requires Glyde's refusal codes (`response.data.codes`, Glyde #9766). Only a
+  `POST_ONLY_WOULD_CROSS` refusal re-prices and retries; any other refusal (e.g.
+  `INSUFFICIENT_MARGIN`) waits for the next refresh. Each refusal is logged as a `LIVE` line with
+  its code and reason, and as an `order_refused` run-log event (code and side only).
+
 ## [0.7.14]
 
 - Refused re-quotes back off 1s, 2s, then every 4s (was doubling to `order_refresh_time`), and
