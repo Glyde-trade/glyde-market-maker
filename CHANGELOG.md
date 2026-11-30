@@ -4,6 +4,15 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.23]
+
+- Live strategies get Glyde's minimum order value: the runner never passed it, so the strategy's
+  minimum check compared against 0. On 30 Nov 20:46 a short shrank the ask to about $9.9 and
+  Glyde refused it "Order must have minimum value of $10." for about two minutes.
+- Inventory skew (and a refusal fence's lower bid) shrinks a level Glyde accepts no further
+  than its minimum: the level rests at the minimum size. A side the skew empties stays empty,
+  and a configured size under the minimum is still refused.
+
 ## [0.7.22]
 
 - Glyde's refusal reasons (#9832, live 30 Nov 20:29) are kept: "would have immediately matched,

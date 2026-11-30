@@ -626,3 +626,21 @@ async def test_a_refusal_that_is_not_a_cross_keeps_its_price_and_backs_off_to_th
     attempts = await refused_attempts(client, now, strategy, range(5, 60), refusal)
     assert [t for t, _ in attempts] == [5, 6, 8, 12, 20, 36, 56]
     assert len({price for _, price in attempts}) == 1
+
+
+def test_a_side_skewed_under_the_venue_minimum_quotes_the_minimum():
+    # 30 Nov 20:46: short 0.0014 BTC, skew shrank the 0.00018 ask to about $9.9 and Glyde
+    # refused it as under its $10 minimum for two minutes. It now rests at the minimum.
+    client = Client()
+    context = StrategyContext(client, "BTC", D("1"), D("0.00001"), min_notional=D("10"))
+    config = PureMarketMakingConfig(
+        order_amount=D("0.00018"), bid_spread=D("0.0002"), ask_spread=D("0.0002")
+    )
+    strategy = PureMarketMakingStrategy(context, config)
+    short = Account(D("60"), {"BTC": D("-0.00015")})
+    sides = {q.side: q for q in strategy.quotes(book("58370"), short)}
+    assert sides["buy"].quantity > D("0.00018")
+    assert sides["sell"].quantity == D("0.00018")  # Skewed to 0.0001 ($5.8), lifted.
+    # A side the skew empties stays empty.
+    emptied = Account(D("60"), {"BTC": D("-1")})
+    assert [q.side for q in strategy.quotes(book("58370"), emptied)] == ["buy"]

@@ -483,3 +483,43 @@ async def test_live_ping_pong_refuses_before_client_or_cleanup_authority(tmp_pat
             client_factory=lambda _: pytest.fail("no live client for unqualified fill mode"),
             report=lambda _: None,
         )
+
+
+async def test_strategies_get_glyde_minimum_notional(tmp_path, monkeypatch):
+    # 30 Nov 20:46: a skewed ask of $9.9 was refused "Order must have minimum value of $10."
+    # because the live strategy context carried no minimum.
+    from order_rules_fixture import native_rules
+
+    from glyde_mm import runner
+
+    contexts = []
+
+    class Recorded(runner.StrategyContext):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            contexts.append(self)
+
+    monkeypatch.setattr(runner, "StrategyContext", Recorded)
+    task, source, _ = await scenario(tmp_path)
+
+    async def meta():
+        return {
+            "universe": [
+                {
+                    "name": "BTC",
+                    "szDecimals": 2,
+                    "glydeOrderRules": native_rules(
+                        quantityStep="0.01",
+                        minimumNotionalUsd="10",
+                        priceTick="0.01",
+                        maxPriceDecimals=2,
+                    ),
+                }
+            ]
+        }
+
+    source.meta = meta
+    # Its $1 quotes are under the minimum, so nothing places to end the run.
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(task, 1)
+    assert contexts and {context.min_notional for context in contexts} == {D("10")}
