@@ -59,6 +59,8 @@ class StrategyContext:
 
 
 RATE_BACKOFF_SECONDS = 30.0
+# A post-only quote refused just after a fill (the book still moving) retries this soon.
+REFUSED_RETRY_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -280,6 +282,7 @@ class PureMarketMakingStrategy:
         self._ping_pong_side: str | None = None
         self._ping_fills: set[tuple[str, str]] = set()
         self._needs_refresh = False
+        self._retry_refused = False
         self._quote_after = 0.0
         self._placed_at: dict[str, float] = {}
         self._action_times: list[float] = []
@@ -522,6 +525,7 @@ class PureMarketMakingStrategy:
                 if self.context.clock() < self._quote_after:
                     await self._cancel_active()
                     return
+                self._retry_refused = False
                 if self.config.quote_refresh == "changed_levels":
                     await self._refresh_changed_levels(now)
                     return
@@ -714,11 +718,20 @@ class PureMarketMakingStrategy:
                 immediate_fill = True
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
-            elif result.status != "rejected":
+            elif result.status == "rejected":
+                # The venue refused it (not the risk guard): the next tick may well take it.
+                self._retry_refused = self._retry_refused or result.error == "order refused"
+            else:
                 raise RuntimeError("order outcome unknown")
         self._active_since = min(self._placed_at.values(), default=None)
         self._last_refresh = now
-        self._needs_refresh = immediate_fill or generation != self._fill_generation
+        self._needs_refresh = (
+            self._retry_refused or immediate_fill or generation != self._fill_generation
+        )
+        if self._retry_refused:
+            self._throttled_until = max(
+                self._throttled_until, self.context.clock() + REFUSED_RETRY_SECONDS
+            )
         self._rate_backoff = 0.0
 
     async def stop(self) -> None:
