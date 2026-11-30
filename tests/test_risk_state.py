@@ -225,14 +225,14 @@ async def test_unconfirmed_cancel_keeps_its_latch_despite_a_transient_sweep(tmp_
     await g.close_state()
 
 
-def latched(path, originals, *, loss_halted=False):
+def latched(path, originals, *, loss_halted=False, reason="cancel_outcome_unknown"):
     path.write_text(
         json.dumps(
             {
                 "day": "2023-11-14",
                 "equity_start": "100",
                 "loss_halted": loss_halted,
-                "execution": {"reason": "cancel_outcome_unknown", "originals": originals},
+                "execution": {"reason": reason, "originals": originals},
                 "order_attempts": [],
             }
         )
@@ -297,6 +297,21 @@ def test_cloid_only_original_resolves_by_cloid_and_open_cloid_keeps_it(tmp_path)
     ]
     assert not g.resolve_cancel_latch([open_order("86", TAGGED["client_order_id"])], history)
     assert g.resolve_cancel_latch([], history)
+
+
+def test_an_order_outcome_latch_resolves_on_the_same_venue_proof(tmp_path):
+    # 30 Nov 17:32: a placement in flight when the guard tripped latched order_outcome_unknown;
+    # only cancel latches could resolve, so every start exited.
+    path = tmp_path / "risk.json"
+    latched(path, [TAGGED, ORIGINAL], reason="order_outcome_unknown")
+    g, _ = guard_restart(path, [100.0, 1_700_000_000.0])
+    assert g.halted == "order_outcome_unknown"
+    history = [HistoricalOrder("84", "BTC", "canceled")]
+    assert not g.resolve_cancel_latch([], history)
+    assert g.resolve_cancel_latch([], history, frozenset({TAGGED["client_order_id"]}))
+    assert g.halted is None
+    asyncio.run(g.close_state())
+    assert json.loads(path.read_text())["execution"] is None
 
 
 def test_resolved_cancel_latch_keeps_a_daily_loss_halt(tmp_path):
