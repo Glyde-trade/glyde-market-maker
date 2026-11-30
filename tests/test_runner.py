@@ -523,3 +523,26 @@ async def test_strategies_get_glyde_minimum_notional(tmp_path, monkeypatch):
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(task, 1)
     assert contexts and {context.min_notional for context in contexts} == {D("10")}
+
+
+async def test_live_stop_while_glyde_is_not_ready_latches_quotes_without_cancelling(
+    tmp_path, monkeypatch
+):
+    # 30 Nov 21:00: the guard stopped the bot on ADAPTER_INTEGRITY_CONFLICT and its stop sent
+    # cancels into the paused venue, which held up Glyde's auto-resume. The next start proves
+    # or cancels the latched quotes once Glyde is READY.
+    monkeypatch.setenv("GLYDE_API_PRIVATE_KEY", "synthetic-not-a-signing-key")
+    monkeypatch.setenv("GLYDE_READ_API_KEY", "synthetic-read")
+    reports = []
+    task, source, _ = await scenario(tmp_path, mode="live", report=reports.append)
+
+    async def engine_ready():
+        return not source.live_orders  # READY until quotes rest, then paused.
+
+    source.engine_ready = engine_ready
+    await asyncio.wait_for(task, 2)
+    assert len(source.live_orders) == 2 and source.cancellations == 0
+    state = json.loads(risk_state_path(config("live"), tmp_path).read_text())
+    assert state["execution"]["reason"] == "cancel_outcome_unknown"
+    assert len(state["execution"]["originals"]) == 2
+    assert any("not READY" in line and "2 quote(s) latched" in line for line in reports)

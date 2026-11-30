@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.24]
+
+- A live stop while Glyde's health is not READY sends no cancels. Every owned resting or
+  in-flight order is latched as cancel_outcome_unknown, and the next start proves each closed
+  from order history, or cancels it, once Glyde is READY. On 30 Nov 21:00 the stop sequence
+  sent 10 cancels into an ADAPTER_INTEGRITY_CONFLICT pause and held up Glyde's auto-resume.
+  Unreachable health keeps the old behavior (cancel on stop).
+
 ## [0.7.23]
 
 - Live strategies get Glyde's minimum order value: the runner never passed it, so the strategy's
