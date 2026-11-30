@@ -1233,15 +1233,29 @@ async def _run_session(
                 await resources.aclose()
             finally:
                 stop_failure: Exception | None = None
+                venue_paused = False
+                if cleanup_allowed and live is not None:
+                    with suppress(Exception):
+                        probe = getattr(source, "engine_ready", None)
+                        venue_paused = probe is not None and await probe() is False
                 try:
                     for strategy in strategies.values():
+                        if venue_paused:
+                            strategy.blocked = True
+                            continue
                         try:
                             await strategy.stop()
                         except Exception as error:
                             stop_failure = stop_failure or error
                 finally:
                     try:
-                        if cleanup_allowed:
+                        if cleanup_allowed and venue_paused:
+                            latched = await managed.close_without_cancels()
+                            report(
+                                f"{config.mode.upper()}: Glyde not READY at stop; "
+                                f"{latched} quote(s) latched, no cancels sent"
+                            )
+                        elif cleanup_allowed:
                             await managed.close()
                             if paper_result is not None and paper is not None:
                                 paper_result.cleanup_confirmed = not await paper.open_orders()

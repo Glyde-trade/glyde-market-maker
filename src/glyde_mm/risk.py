@@ -692,9 +692,8 @@ class RiskManagedClient:
             or order.client_order_id in self._order_ids.values()
         )
 
-    async def _cancel_before_discovery(
-        self, symbol: str | None = None, *, deferrable: bool = True
-    ) -> None:
+    def _owned_requests(self, symbol: str | None) -> list[CancelRequest]:
+        """A cancel for each owned resting or in-flight order and each latched original."""
         ids = {key: oid for oid, key in self._order_ids.items()}
         requests = []
         seen = set()
@@ -723,6 +722,12 @@ class RiskManagedClient:
             if identity not in seen:
                 requests.append(request)
                 seen.add(identity)
+        return requests
+
+    async def _cancel_before_discovery(
+        self, symbol: str | None = None, *, deferrable: bool = True
+    ) -> None:
+        requests = self._owned_requests(symbol)
         failure: Exception | None = None
         owned = False
         try:
@@ -1184,6 +1189,23 @@ class RiskManagedClient:
                 # No next connection repeats a sweep after close, so an unread venue at
                 # shutdown is an unknown outcome, never a deferral.
                 await self._cancel_and_halt("closed", deferrable=False)
+            finally:
+                await self.guard.close_state()
+
+    async def close_without_cancels(self) -> int:
+        """Close while Glyde is not READY: send nothing, latch every owned order instead.
+
+        Cancels sent into a paused venue stay pending and hold up its resume (30 Nov 21:00).
+        The next start proves each latched order closed, or cancels it, once Glyde is READY.
+        """
+        async with self._lock:
+            self._closed = True
+            try:
+                requests = self._owned_requests(None)
+                if requests:
+                    self.guard.begin_execution("cancel_outcome_unknown", requests)
+                    await self.guard.flush_state()
+                return len(requests)
             finally:
                 await self.guard.close_state()
 
