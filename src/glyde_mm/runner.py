@@ -59,6 +59,34 @@ from .strategies.factory import Strategy, validate_strategy_config
 from .strategies.pure_market_making import PureMarketMakingConfig
 from .transport import ClientFactory, JsonObject, MarketClient
 
+# A strategy that has sent nothing this long has its tracked orders checked against the venue.
+MISSED_CLOSE_QUIET_SECONDS = 60.0
+MISSED_CLOSE_CHECK_SECONDS = 30.0
+# An order this young may not have reached the venue's open-order read yet.
+MISSED_CLOSE_GRACE_SECONDS = 10.0
+
+
+class MissedCloseDetector:
+    """Orders a strategy still tracks that the venue no longer lists, in two checks running.
+
+    30 Nov 10:09: an ask filled, the owner stream never delivered it, and the strategy held the
+    filled order as resting for 405s until a reconnect rebuilt the stream.
+    """
+
+    def __init__(self) -> None:
+        self._suspects: set[str] = set()
+
+    def check(self, tracked: dict[str, float], venue: set[str], now: float) -> list[str]:
+        missing = {
+            oid
+            for oid, placed in tracked.items()
+            if now - placed >= MISSED_CLOSE_GRACE_SECONDS and oid not in venue
+        }
+        confirmed = sorted(missing & self._suspects)
+        self._suspects = missing
+        return confirmed
+
+
 RECONNECT_INITIAL_SECONDS = 1.0
 RECONNECT_MAX_SECONDS = 30.0
 # Quotes stay up through a planned read rotation at least this long before they are swept.
@@ -761,6 +789,7 @@ async def _run_session(
             async def drive() -> None:
                 refreshed = 0.0
                 reported = logged = None
+                detector, checked = MissedCloseDetector(), time.monotonic()
                 while not stop.is_set():
                     now = time.monotonic()
                     if paper is not None and now - refreshed >= min(
@@ -785,6 +814,9 @@ async def _run_session(
                             if paper is not None:
                                 metrics.paper_fills(paper)
                                 await observe_paper()
+                    if live is not None and now - checked >= MISSED_CLOSE_CHECK_SECONDS:
+                        checked = now
+                        await check_missed_closes(detector, now)
                     if logged is None or now - logged >= 2:
                         journal.emit(
                             "progress",
@@ -808,6 +840,24 @@ async def _run_session(
                             )
                         reported = now
                     await asyncio.sleep(0.25)
+
+            async def check_missed_closes(detector: MissedCloseDetector, now: float) -> None:
+                tracked: dict[str, float] = {}
+                for strategy in strategies.values():
+                    quiet = getattr(strategy, "quiet_orders", None)
+                    if quiet is not None:
+                        tracked.update(quiet(now, MISSED_CLOSE_QUIET_SECONDS))
+                if not tracked:
+                    detector.check({}, set(), now)
+                    return
+                venue = {order.order_id for order in await source.open_orders()}
+                missed = detector.check(tracked, venue, now)
+                if missed:
+                    report(
+                        f"{config.mode.upper()}: {len(missed)} tracked order(s) no longer rest on "
+                        "Glyde but the owner stream never closed them; rebuilding the streams"
+                    )
+                    raise StreamDisconnected("owner stream missed closed orders")
 
             async def watchdog() -> None:
                 while True:

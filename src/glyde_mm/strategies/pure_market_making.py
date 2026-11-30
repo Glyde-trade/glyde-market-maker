@@ -294,6 +294,8 @@ class PureMarketMakingStrategy:
         self._quote_after = 0.0
         self._placed_at: dict[str, float] = {}
         self._action_times: list[float] = []
+        # When the last order entry was sent; the runner checks a quiet strategy's orders.
+        self._last_action_at = -math.inf
         self._throttled_until = 0.0
         self._rate_backoff = 0.0
         self._lock = asyncio.Lock()
@@ -504,6 +506,13 @@ class PureMarketMakingStrategy:
 
     def _record_actions(self, count: int) -> None:
         self._action_times.extend([self.context.clock()] * count)
+        self._last_action_at = self.context.clock()
+
+    def quiet_orders(self, now: float, quiet_seconds: float) -> dict[str, float]:
+        """Tracked orders and when each was placed, once nothing was sent for quiet_seconds."""
+        if now - self._last_action_at < quiet_seconds:
+            return {}
+        return dict(self._placed_at)
 
     def _action_budget(self) -> float:
         """Order entries this refresh may still send under max_quote_actions_per_minute."""

@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- Live: when a strategy has sent nothing for 60s, its tracked orders are checked against Glyde's
+  open orders every 30s. An order missing from the venue in two checks running means the owner
+  stream missed its close, so the bot rebuilds the streams instead of holding the filled order
+  as resting until `max_order_age` (30 Nov 10:09: one side empty for 405s).
+
 ## [0.7.16]
 
 - Every order Glyde refuses is logged: a `LIVE` line with side, price, Glyde's code (from
