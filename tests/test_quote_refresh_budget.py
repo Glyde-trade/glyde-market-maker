@@ -330,6 +330,47 @@ async def test_a_filled_quote_is_replaced_on_the_next_tick_not_the_next_refresh(
     assert sorted(o.side for o in strategy._active.values()) == ["buy", "buy", "sell", "sell"]
 
 
+async def test_a_refused_re_quote_is_retried_within_seconds_not_at_the_next_refresh():
+    # 30 Nov 03:37: a bid filled, its post-only replacement was refused ("order refused") and
+    # the book had no bot bid until the 60s refresh. A refused placement now retries in ~1s.
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
+    client.outcome, client.error = "rejected", "order refused"
+    await strategy.on_tick(5)
+    assert actions(client) == [("place", 2), ("place", 1)]
+    assert [o.side for o in strategy._active.values()] == ["sell"]
+
+    client.outcome, client.error = "resting", None
+    now[0] = 5.5
+    await strategy.on_tick(5.5)
+    assert actions(client) == [("place", 2), ("place", 1)]  # Not before the retry delay.
+    now[0] = 6.5
+    await strategy.on_tick(6.5)
+    assert actions(client) == [("place", 2), ("place", 1), ("place", 1)]
+    assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"]
+
+
+async def test_a_risk_guard_refusal_waits_for_the_next_refresh():
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
+    client.outcome, client.error = "rejected", "max_position"
+    await strategy.on_tick(5)
+    for t in (6.5, 30.0):
+        now[0] = t
+        await strategy.on_tick(t)
+    assert actions(client) == [("place", 2), ("place", 1)]
+
+
 async def test_a_partly_filled_quote_is_topped_back_up_to_full_size():
     client, now, strategy = setup()
     await strategy.on_book(book("100"))

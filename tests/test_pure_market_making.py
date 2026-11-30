@@ -29,6 +29,7 @@ class Client:
         self.current = Account(D(10000))
         self.calls = []
         self.outcome = "resting"
+        self.error = None
         self.cancel_outcome = "cancelled"
         self.cancel_gate = None
         self.place_gate = None
@@ -48,7 +49,7 @@ class Client:
         if self.outcome == "timeout":
             raise TimeoutError("accepted, response lost")
         return [
-            OrderResult(self.outcome, f"{self.serial}-{i}", o.client_order_id)
+            OrderResult(self.outcome, f"{self.serial}-{i}", o.client_order_id, self.error)
             for i, o in enumerate(orders)
         ]
 
