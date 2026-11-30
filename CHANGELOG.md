@@ -9,6 +9,9 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
   stayed empty until the order aged out or the price moved. A filled or partly filled quote now
   counts as moved: the remainder is cancelled (a closed order answers `already_closed`) and a
   full-size quote is placed.
+- Tests model Glyde's outcome-unknown action answer as HTTP 500, which it is from Glyde's
+  2026-11-29 backend release on (it was 502, which Cloudflare replaced with its own page).
+  The SDK already treats any 5xx on an action as `OutcomeUnknown`, so no upgrade is needed.
 
 ## [0.7.6]
 
