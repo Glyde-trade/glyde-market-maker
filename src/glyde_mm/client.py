@@ -148,7 +148,7 @@ _ENGINE_UNAVAILABLE_TEXT = "trading is unavailable"
 _RATE_LIMITED_TEXT = re.compile(r"rate.?limit|too many requests|budget", re.IGNORECASE)
 RATE_LIMIT_RETRY_MAX_SECONDS = 300.0
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
-_REFUSAL_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;'()/_-]{0,199}")
+_REFUSAL_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;'()/_@$-]{0,199}")
 _RESUBSCRIBE_TEXT = {
     "Glyde: resnapshot required": "RESNAPSHOT_REQUIRED",
     "Glyde: projection unavailable": "PROJECTION_UNAVAILABLE",

@@ -563,7 +563,8 @@ async def _run_session(
             return engine_unavailable(error) if ready is None else not ready
 
         def log_refusal(order: OrderRequest, result: OrderResult) -> None:
-            journal.emit("order_refused", code=result.code, side=order.side)
+            reason = (result.error or "").removeprefix("order refused").removeprefix(": ")
+            journal.emit("order_refused", code=result.code, side=order.side, reason=reason or None)
             report(
                 f"{config.mode.upper()} {order.symbol}: {order.side} {order.price} refused "
                 f"{result.code or 'without a code'}: {result.error}"

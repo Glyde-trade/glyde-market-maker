@@ -137,12 +137,22 @@ def test_run_log_records_stream_faults_but_never_free_text(tmp_path):
     assert "secret" not in text
 
 
-def test_run_log_records_order_refusal_codes_only(tmp_path):
+def test_run_log_records_order_refusal_reasons_without_numbers(tmp_path):
     with RunLog(tmp_path / "logs", mode="live", strategy="pure_market_making") as log:
-        log.emit("order_refused", code="POST_ONLY_WOULD_CROSS", side="buy")
-        log.emit("order_refused", code=None, side="sell")
-        for bad in ({"code": "would cross 60245", "side": "buy"}, {"code": None, "side": "x"}):
+        log.emit("order_refused", code="POST_ONLY_WOULD_CROSS", side="buy", reason=None)
+        log.emit(
+            "order_refused",
+            code=None,
+            side="sell",
+            reason="Post only order would have immediately matched, bbo was 60244@60245.",
+        )
+        for bad in (
+            {"code": "would cross 60245", "side": "buy", "reason": None},
+            {"code": None, "side": "x", "reason": None},
+            {"code": None, "side": "buy", "reason": "0xabc"},
+        ):
             with pytest.raises(ValueError):
                 log.emit("order_refused", **bad)
         text = log.path.read_text()
     assert text.count('"event":"order_refused"') == 2 and "60245" not in text
+    assert "would have immediately matched, bbo was #@#." in text
