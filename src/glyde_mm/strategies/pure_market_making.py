@@ -59,7 +59,8 @@ class StrategyContext:
 
 
 RATE_BACKOFF_SECONDS = 30.0
-# A post-only quote refused just after a fill (the book still moving) retries this soon.
+# A post-only quote refused just after a fill (the book still moving) retries this soon,
+# doubling while refusals repeat, up to order_refresh_time.
 REFUSED_RETRY_SECONDS = 1.0
 
 
@@ -283,6 +284,10 @@ class PureMarketMakingStrategy:
         self._ping_fills: set[tuple[str, str]] = set()
         self._needs_refresh = False
         self._retry_refused = False
+        self._refused_streak = 0
+        # Per side, a price a new quote must stay strictly behind: a fill or a refused quote
+        # there shows the venue's other side may already reach it before our book shows it.
+        self._fences: dict[str, Decimal] = {}
         self._quote_after = 0.0
         self._placed_at: dict[str, float] = {}
         self._action_times: list[float] = []
@@ -327,6 +332,8 @@ class PureMarketMakingStrategy:
                 price = mid * (ONE - distance if side == "buy" else ONE + distance)
                 order = quantized_order(self.context, side, price, amount * ratio)
                 if order is not None:
+                    order = self._behind_fence(order)
+                if order is not None:
                     if self.config.reference_source == "hyperliquid" and (
                         (side == "buy" and order.price >= book.asks[0].price)
                         or (side == "sell" and order.price <= book.bids[0].price)
@@ -334,6 +341,26 @@ class PureMarketMakingStrategy:
                         continue
                     orders.append(order)
         return tuple(orders)
+
+    def _fence(self, side: str, price: Decimal) -> None:
+        fence = self._fences.get(side)
+        if fence is None or (price < fence if side == "buy" else price > fence):
+            self._fences[side] = price
+
+    def _behind_fence(self, order: OrderRequest) -> OrderRequest | None:
+        """Keep a post-only quote a tick behind its side's fence.
+
+        The book a quote is priced from can never show the cross: the fence is venue evidence.
+        """
+        fence = self._fences.get(order.side)
+        if fence is None:
+            return order
+        tick = self.context.price_tick
+        if order.side == "buy" and order.price >= fence:
+            return quantized_order(self.context, order.side, fence - tick, order.quantity)
+        if order.side == "sell" and order.price <= fence:
+            return quantized_order(self.context, order.side, fence + tick, order.quantity)
+        return order
 
     async def on_book(self, book: Book) -> None:
         if book.symbol != self.context.symbol:
@@ -394,6 +421,8 @@ class PureMarketMakingStrategy:
             if fill.order_id in self._active and trade not in self._filled_trades:
                 self._filled_trades.add(trade)
                 self._filled[fill.order_id] = self._filled.get(fill.order_id, ZERO) + fill.quantity
+                if not self.config.ping_pong_enabled:
+                    self._fence(fill.side, fill.price)
             self._fill_generation += 1
             self._needs_refresh = True
 
@@ -703,7 +732,7 @@ class PureMarketMakingStrategy:
                 raise RuntimeError("order outcome unavailable")
         else:
             results = []
-        immediate_fill = False
+        immediate_fill = refused = False
         for order, result in zip(orders, results, strict=True):
             if result.client_order_id not in (None, order.client_order_id):
                 raise RuntimeError("order identity mismatch")
@@ -712,6 +741,7 @@ class PureMarketMakingStrategy:
                     raise RuntimeError("duplicate resting order identity")
                 self._active[result.order_id] = order
                 self._placed_at[result.order_id] = now
+                self._fences.pop(order.side, None)
             elif result.status == "filled":
                 if self.config.ping_pong_enabled:
                     raise RiskViolation("ping_pong_fill_evidence")
@@ -719,8 +749,10 @@ class PureMarketMakingStrategy:
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             elif result.status == "rejected":
-                # The venue refused it (not the risk guard): the next tick may well take it.
-                self._retry_refused = self._retry_refused or result.error == "order refused"
+                # The venue refused it (not the risk guard): retry behind the refused price.
+                if (result.error or "").startswith("order refused"):
+                    self._retry_refused = refused = True
+                    self._fence(order.side, order.price)
             else:
                 raise RuntimeError("order outcome unknown")
         self._active_since = min(self._placed_at.values(), default=None)
@@ -728,10 +760,15 @@ class PureMarketMakingStrategy:
         self._needs_refresh = (
             self._retry_refused or immediate_fill or generation != self._fill_generation
         )
-        if self._retry_refused:
-            self._throttled_until = max(
-                self._throttled_until, self.context.clock() + REFUSED_RETRY_SECONDS
+        if refused:
+            self._refused_streak += 1
+            delay = min(
+                REFUSED_RETRY_SECONDS * 2 ** (self._refused_streak - 1),
+                self.config.order_refresh_time,
             )
+            self._throttled_until = max(self._throttled_until, self.context.clock() + delay)
+        elif orders and not self._retry_refused:
+            self._refused_streak = 0
         self._rate_backoff = 0.0
 
     async def stop(self) -> None:
@@ -741,6 +778,7 @@ class PureMarketMakingStrategy:
             self._active.clear()
             self._filled.clear()
             self._filled_trades.clear()
+            self._fences.clear()
             self._placed_at.clear()
             self._ping_fills.clear()
             self._active_since = None

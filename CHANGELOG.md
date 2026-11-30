@@ -4,6 +4,12 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- After a fill, that side's refill rests one tick behind the trade price, and a quote the venue
+  refuses retries one tick behind its refused price: the bot's book can lag a taker that
+  traded through. Repeated refusals back off 1s, 2s, 4s up to `order_refresh_time`, so they
+  no longer spend the quote action cap and leave the other side waiting a minute (two 60s+
+  gaps on 0.7.10). Venue refusal reasons are kept in the order result.
+
 ## [0.7.10]
 
 - A quote the venue refuses (a post-only re-quote just after a fill, the book still moving) is

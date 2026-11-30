@@ -746,7 +746,9 @@ class OneApiClient:
             if "error" in status and isinstance(status["error"], str):
                 responses.append(
                     OrderResult(
-                        "rejected", client_order_id=request.client_order_id, error="order refused"
+                        "rejected",
+                        client_order_id=request.client_order_id,
+                        error=f"order refused{refusal_text(status['error'])}",
                     )
                 )
                 continue
