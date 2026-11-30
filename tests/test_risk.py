@@ -710,3 +710,18 @@ def test_daily_loss_shrinks_the_position_cap_until_only_reducing_orders_fit():
     with pytest.raises(RiskViolation, match="max_position"):
         g.validate_order("BTC", "buy", D("0.001"), D("99"))
     g.validate_order("BTC", "sell", D("0.04"), D("101"))  # Flattening is always allowed.
+
+
+def test_each_order_glyde_refuses_is_reported_with_its_code():
+    async def scenario():
+        g, _ = guard()
+        raw = FakeClient()
+        raw.result = "rejected"
+        seen = []
+        client = RiskManagedClient(raw, g, on_refusal=lambda order, result: seen.append(order))
+        results = await client.place_orders([Order(quantity=D("0.01"))])
+        assert [r.status for r in results] == ["rejected"]
+        assert [o.client_order_id for o in seen] == [results[0].client_order_id]
+        assert g.halted is None
+
+    asyncio.run(scenario())

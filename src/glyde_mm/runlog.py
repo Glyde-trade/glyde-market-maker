@@ -23,6 +23,8 @@ _FIELDS = {
     "read_rotated": {"downtime_ms"},
     "book_stale": {"market", "reason"},
     "book_fresh": {"market", "paused_ms"},
+    # A Glyde order refusal: its stable code (None when Glyde gave none) and side.
+    "order_refused": {"code", "side"},
     "run_ended": {"outcome"},
     "stream_fault": {
         "kind",
@@ -138,6 +140,14 @@ class RunLog:
             or fields["reason"] not in STALE_REASONS
         ):
             raise ValueError("invalid diagnostic pause")
+        if event == "order_refused" and (
+            fields["side"] not in ("buy", "sell")
+            or not (
+                fields["code"] is None
+                or (isinstance(fields["code"], str) and _FAULT_NAME.fullmatch(fields["code"]))
+            )
+        ):
+            raise ValueError("invalid diagnostic refusal")
         if event == "stream_fault" and not _valid_fault(fields):
             raise ValueError("invalid diagnostic stream fault")
         if self._file.tell() + 512 > self.max_bytes:

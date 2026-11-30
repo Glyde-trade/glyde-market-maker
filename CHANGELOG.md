@@ -4,6 +4,10 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- Every order Glyde refuses is logged: a `LIVE` line with side, price, Glyde's code (from
+  `response.data.codes`, Glyde #9766, once live) and reason, and an `order_refused` run-log event
+  (code and side only). Retry handling is unchanged.
+
 ## [0.7.15]
 
 - `replace_all` under `max_quote_actions_per_minute` no longer empties the book: when cancelling

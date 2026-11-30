@@ -514,3 +514,36 @@ async def test_replace_all_under_the_action_cap_never_empties_the_ladder():
     bids = [o.price for o in strategy._active.values() if o.side == "buy"]
     assert len(strategy._active) == 24
     assert sum(price > D("99.5") for price in bids) >= 4
+
+
+def test_order_receipts_carry_glyde_refusal_codes():
+    client = live_client(httpx.MockTransport(lambda request: httpx.Response(500)))
+    orders = [
+        OrderRequest("BTC", side, D("0.00018"), D(price), client_order_id=bot_client_order_id())
+        for side, price in (("buy", "60357"), ("sell", "60400"), ("sell", "60410"))
+    ]
+    receipt = {
+        "status": "ok",
+        "response": {
+            "type": "order",
+            "data": {
+                "statuses": [
+                    {"error": "Post-only order would cross best ask 60350 on Hyperliquid"},
+                    {"resting": {"oid": 7}},
+                    {"error": "Insufficient margin"},
+                ],
+                "codes": ["POST_ONLY_WOULD_CROSS", None, "INSUFFICIENT_MARGIN"],
+            },
+        },
+    }
+    results = client._order_results(receipt, orders)
+    assert [(r.status, r.code) for r in results] == [
+        ("rejected", "POST_ONLY_WOULD_CROSS"),
+        ("resting", None),
+        ("rejected", "INSUFFICIENT_MARGIN"),
+    ]
+    assert results[0].error == (
+        "order refused: Post-only order would cross best ask 60350 on Hyperliquid"
+    )
+    del receipt["response"]["data"]["codes"]
+    assert client._order_results(receipt, orders)[0].code is None
