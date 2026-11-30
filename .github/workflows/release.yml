@@ -55,12 +55,6 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
           retention-days: 7
-  publish-container:
-    needs: release
-    uses: ./.github/workflows/publish-container.yml
-    permissions:
-      contents: read
-      packages: write
   publish-pypi:
     if: vars.PYPI_PUBLISH_ENABLED == 'true'
     needs: release
