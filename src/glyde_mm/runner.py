@@ -59,6 +59,44 @@ from .strategies.factory import Strategy, validate_strategy_config
 from .strategies.pure_market_making import PureMarketMakingConfig
 from .transport import ClientFactory, JsonObject, MarketClient
 
+# A cloid-only original Glyde answers unknownOid for twice, this far apart, never rested.
+NEVER_PLACED_RECHECK_SECONDS = 5.0
+
+
+async def never_placed(
+    requests: Sequence[CancelRequest],
+    open_orders: Sequence[Any],
+    history: Sequence[Any],
+    order_status: Callable[[str], Awaitable[Any]],
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> frozenset[str]:
+    """Cloids of cloid-only originals the venue has never seen, by two orderStatus answers.
+
+    30 Nov 17:32: a placement refused while Glyde said "Trading is unavailable" left a latch
+    naming its cloid; no history row could ever prove it closed and every start exited.
+    """
+    seen = {(order.client_order_id or "").lower() for order in [*open_orders, *history]} - {""}
+    candidates = {
+        request.client_order_id.lower()
+        for request in requests
+        if request.order_id is None
+        and request.client_order_id
+        and request.client_order_id.lower() not in seen
+    }
+    for attempt in range(2):
+        if not candidates:
+            break
+        if attempt:
+            await sleep(NEVER_PLACED_RECHECK_SECONDS)
+        answers = {cloid: await order_status(cloid) for cloid in sorted(candidates)}
+        candidates = {
+            cloid
+            for cloid, answer in answers.items()
+            if isinstance(answer, dict) and answer.get("status") == "unknownOid"
+        }
+    return frozenset(candidates)
+
+
 # A strategy that has sent nothing this long has its tracked orders checked against the venue.
 MISSED_CLOSE_QUIET_SECONDS = 60.0
 MISSED_CLOSE_CHECK_SECONDS = 30.0
@@ -452,12 +490,28 @@ async def _run_session(
             """
             open_orders = await source.open_orders()
             history = await source.historical_orders()
-            if not venue_proves_closed(requests, open_orders, history):
+            info = getattr(source, "info", None)
+            absent: frozenset[str] = frozenset()
+            # Only a prior run's latch: mid-run, an unseen cloid may still be in flight.
+            if info is not None and guard.halted == "cancel_outcome_unknown":
+
+                async def order_status(cloid: str) -> Any:
+                    return await info({"type": "orderStatus", "user": config.owner, "oid": cloid})
+
+                absent = await never_placed(
+                    guard.execution_cancellations(None),
+                    open_orders,
+                    history,
+                    order_status,
+                )
+                if absent:
+                    report(f"LIVE: Glyde has never seen {len(absent)} latched placement(s)")
+            if not venue_proves_closed(requests, open_orders, history, absent):
                 return False
             if live is not None:
                 live.mark_closed(requests)
             if guard.halted == "cancel_outcome_unknown":
-                if guard.resolve_cancel_latch(open_orders, history):
+                if guard.resolve_cancel_latch(open_orders, history, absent):
                     await guard.flush_state()
                     report(
                         "LIVE: cancel_outcome_unknown resolved; "
