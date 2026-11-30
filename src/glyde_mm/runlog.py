@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, TextIO
 from uuid import uuid4
 
+from .client import refusal_text
 from .version import build_identity
 
 _FIELDS = {
@@ -24,7 +25,7 @@ _FIELDS = {
     "book_stale": {"market", "reason"},
     "book_fresh": {"market", "paused_ms"},
     # A Glyde order refusal: its stable code (None when Glyde gave none) and side.
-    "order_refused": {"code", "side"},
+    "order_refused": {"code", "side", "reason"},
     "run_ended": {"outcome"},
     "stream_fault": {
         "kind",
@@ -148,6 +149,12 @@ class RunLog:
             )
         ):
             raise ValueError("invalid diagnostic refusal")
+        if event == "order_refused" and fields["reason"] is not None:
+            reason = fields["reason"]
+            if not isinstance(reason, str) or not refusal_text(reason):
+                raise ValueError("invalid diagnostic refusal reason")
+            # The reason names the refusal; its prices and sizes stay out of the run log.
+            fields = {**fields, "reason": re.sub(r"[0-9]+(?:\.[0-9]+)?", "#", reason)}
         if event == "stream_fault" and not _valid_fault(fields):
             raise ValueError("invalid diagnostic stream fault")
         if self._file.tell() + 512 > self.max_bytes:

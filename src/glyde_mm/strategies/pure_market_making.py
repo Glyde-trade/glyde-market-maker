@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from glyde_mm.models import (
     CancelRequest,
     Fill,
     OrderRequest,
+    OrderResult,
     TradingClient,
     bot_client_order_id,
 )
@@ -65,6 +67,12 @@ REFUSED_RETRY_SECONDS = 1.0
 REFUSED_RETRY_MAX_SECONDS = 4.0
 # Each refused retry steps back a quote spread, doubling up to this many spreads.
 REFUSED_STEP_MAX_SPREADS = 8
+_WOULD_CROSS = re.compile(r"would (?:have immediately matched|cross)", re.IGNORECASE)
+
+
+def would_cross(result: OrderResult) -> bool:
+    """A post-only refusal because Glyde's book had moved through the price (#9832's text)."""
+    return result.code == "POST_ONLY_WOULD_CROSS" or bool(_WOULD_CROSS.search(result.error or ""))
 
 
 @dataclass(frozen=True)
@@ -752,7 +760,7 @@ class PureMarketMakingStrategy:
                 raise RuntimeError("order outcome unavailable")
         else:
             results = []
-        immediate_fill = refused = False
+        immediate_fill = refused = crossed = False
         for order, result in zip(orders, results, strict=True):
             if result.client_order_id not in (None, order.client_order_id):
                 raise RuntimeError("order identity mismatch")
@@ -769,10 +777,14 @@ class PureMarketMakingStrategy:
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             elif result.status == "rejected":
-                # The venue refused it (not the risk guard): its book is ahead of ours, often by
-                # more than a tick, so each retry steps back a quote spread, doubling.
+                # The venue refused it (not the risk guard). Only a cross means its book is
+                # ahead of ours, often by more than a tick: each retry steps back a quote
+                # spread, doubling. Re-pricing can't clear any other refusal; it backs off.
                 if (result.error or "").startswith("order refused"):
                     self._retry_refused = refused = True
+                    if not would_cross(result):
+                        continue
+                    crossed = True
                     spread = (
                         self.config.bid_spread if order.side == "buy" else self.config.ask_spread
                     )
@@ -797,7 +809,7 @@ class PureMarketMakingStrategy:
             self._refused_streak += 1
             delay = min(
                 REFUSED_RETRY_SECONDS * 2 ** (self._refused_streak - 1),
-                REFUSED_RETRY_MAX_SECONDS,
+                REFUSED_RETRY_MAX_SECONDS if crossed else float(self.config.order_refresh_time),
                 self.config.order_refresh_time,
             )
             self._throttled_until = max(self._throttled_until, self.context.clock() + delay)

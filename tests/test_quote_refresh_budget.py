@@ -569,3 +569,60 @@ async def test_a_refused_side_never_rests_further_than_eight_spreads_from_its_ta
     target = D("99")  # 1% under the 100 mid.
     assert len(prices) > 20
     assert min(prices) >= target - target * D("0.08") - D("0.01")
+
+
+def test_order_receipts_keep_glyde_refusal_text_with_prices_and_amounts():
+    # 30 Nov 20:29 (#9832): refusals name their reason, with "@" and "$" the filter dropped.
+    client = live_client(httpx.MockTransport(lambda request: httpx.Response(500)))
+    reasons = [
+        "Post only order would have immediately matched, bbo was 58099@58100.",
+        "Order must have minimum value of $10.",
+    ]
+    orders = [
+        OrderRequest("BTC", "buy", D("0.00018"), D("58100"), client_order_id=bot_client_order_id())
+        for _ in reasons
+    ]
+    receipt = {
+        "status": "ok",
+        "response": {
+            "type": "order",
+            "data": {"statuses": [{"error": reason} for reason in reasons]},
+        },
+    }
+    results = client._order_results(receipt, orders)
+    assert [r.error for r in results] == [f"order refused: {reason}" for reason in reasons]
+
+
+async def refused_attempts(client, now, strategy, ticks, error):
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
+    client.outcome, client.error = "rejected", error
+    attempts = []
+    for tick in ticks:
+        now[0] = float(tick)
+        calls = len(client.calls)
+        await strategy.on_tick(float(tick))
+        if len(client.calls) > calls and client.calls[-1][0] == "place":
+            attempts.append((tick, client.calls[-1][1][0].price))
+    return attempts
+
+
+async def test_a_would_match_refusal_re_prices_its_retry():
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    refusal = "order refused: Post only order would have immediately matched, bbo was 99@100."
+    attempts = await refused_attempts(client, now, strategy, range(5, 9), refusal)
+    assert [t for t, _ in attempts] == [5, 6, 8]
+    assert attempts[1][1] < attempts[0][1] - D("0.5")
+
+
+async def test_a_refusal_that_is_not_a_cross_keeps_its_price_and_backs_off_to_the_refresh():
+    # Re-pricing cannot clear a minimum-value, margin or engine-constraint refusal, and on
+    # 30 Nov 16:54 stepping on one walked a bid 22% under the market.
+    client, now, strategy = setup(order_refresh_time=20, order_levels=1)
+    refusal = "order refused: Order must have minimum value of $10."
+    attempts = await refused_attempts(client, now, strategy, range(5, 60), refusal)
+    assert [t for t, _ in attempts] == [5, 6, 8, 12, 20, 36, 56]
+    assert len({price for _, price in attempts}) == 1

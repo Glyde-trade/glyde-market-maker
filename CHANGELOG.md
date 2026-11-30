@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.22]
+
+- Glyde's refusal reasons (#9832, live 30 Nov 20:29) are kept: "would have immediately matched,
+  bbo was 58099@58100" and "minimum value of $10" were dropped for their "@" and "$". The run
+  log's order_refused event records the reason with its numbers masked.
+- Only a post-only cross re-prices a refused retry. Any other refusal (minimum value, margin,
+  engine constraints) keeps its price and backs off 1s, 2s, 4s... up to order_refresh_time.
+
 ## [0.7.21]
 
 - A prior run's order_outcome_unknown latch (a placement in flight when the run stopped) now
