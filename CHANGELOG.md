@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.16]
+
 - Every order Glyde refuses is logged: a `LIVE` line with side, price, Glyde's code (from
   `response.data.codes`, Glyde #9766, once live) and reason, and an `order_refused` run-log event
   (code and side only). Retry handling is unchanged.
