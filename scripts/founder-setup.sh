@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # One-command setup for a founder-preset live bot on Glyde's BTC book.
 #
-#   bash scripts/founder-setup.sh [preset]
+#   bash scripts/founder-setup.sh --paper [preset]   # no account or key: simulated orders only
+#   bash scripts/founder-setup.sh [preset]           # live: addresses + API key, run in YOUR terminal
 #
-# Installs glyde-mm, asks for your public owner/vault addresses and your API (agent) wallet key,
-# and writes ~/glyde-mm/<preset>/ with live.yaml, start.sh and stop.sh. The key is stored in
+# Installs glyde-mm and writes ~/glyde-mm/<preset>/ with paper.yaml and paper.sh. Live setup also
+# asks for your public owner/vault addresses (or reads GLYDE_OWNER / GLYDE_VAULT) and your API key,
+# typed hidden, and writes live.yaml, start.sh and stop.sh. The key is stored only in
 # ~/glyde-mm/<preset>/.agent-key (chmod 600) and is never printed or written into YAML.
 # Nothing trades until you run start.sh and type the symbol to confirm.
 set -euo pipefail
@@ -25,11 +27,15 @@ DESCRIPTIONS=(
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
-# --- 1. Pick a preset ---------------------------------------------------------------------------
+paper_only=0
+if [[ "${1:-}" == --paper ]]; then paper_only=1; shift; fi
 preset="${1:-}"
+
+# --- 1. Pick a preset ---------------------------------------------------------------------------
 if [[ -z "$preset" ]]; then
   say "Pick a preset. Each founder should run a different one so the book gets varied logic."
   for i in "${!PRESETS[@]}"; do printf '  %d) %-14s %s\n' $((i + 1)) "${PRESETS[$i]}" "${DESCRIPTIONS[$i]}"; done
+  [[ -t 0 ]] || die "pass a preset name, e.g. bash scripts/founder-setup.sh --paper tight-ladder"
   read -r -p "Number: " choice
   [[ "$choice" =~ ^[1-6]$ ]] || die "choose a number from 1 to ${#PRESETS[@]}"
   preset="${PRESETS[$((choice - 1))]}"
@@ -39,33 +45,81 @@ dir="$HOME/glyde-mm/$preset"
 say "Setting up '$preset' in $dir"
 
 # --- 2. Install glyde-mm ------------------------------------------------------------------------
-if ! command -v pipx >/dev/null 2>&1; then
-  if command -v brew >/dev/null 2>&1; then
-    say "Installing pipx with Homebrew"
-    brew install pipx
-  else
-    die "pipx is required. Install it (https://pipx.pypa.io/stable/installation/) and re-run."
-  fi
-fi
-pipx ensurepath >/dev/null 2>&1 || true
 export PATH="$HOME/.local/bin:$PATH"
 say "Installing the latest glyde-mm"
-pipx install --force "git+$REPO_URL" >/dev/null
+if command -v pipx >/dev/null 2>&1; then
+  pipx ensurepath >/dev/null 2>&1 || true
+  pipx install --force "git+$REPO_URL" >/dev/null
+elif command -v uv >/dev/null 2>&1; then
+  uv tool install --force --python 3.11 "git+$REPO_URL" >/dev/null
+elif command -v brew >/dev/null 2>&1; then
+  brew install pipx
+  pipx ensurepath >/dev/null 2>&1 || true
+  pipx install --force "git+$REPO_URL" >/dev/null
+else
+  die "Install pipx (Linux: sudo apt install pipx; https://pipx.pypa.io/stable/installation/) and re-run."
+fi
 glyde-mm --version
-
-# --- 3. Account details -------------------------------------------------------------------------
-say "Your Glyde account (public addresses, safe to paste)"
-read -r -p "Owner address (the wallet you log in to Glyde with): " owner
-[[ "$owner" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "owner must be 0x followed by 40 hex characters"
-read -r -p "Vault address (assigned by Glyde for your API wallet): " vault
-[[ "$vault" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "vault must be 0x followed by 40 hex characters"
 
 mkdir -p "$dir"
 chmod 700 "$dir"
+template="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/configs/founders/$preset.yaml"
+[[ -f "$template" ]] || { template="$dir/preset.yaml"; curl -fsSL "$RAW_URL/$preset.yaml" -o "$template"; }
+
+# Fills the grid band (grid-wall) around today's price; other presets have no band.
+centre_grid() {
+  grep -q REPLACE_LOWER_PRICE "$1" || return 0
+  local mid lower upper
+  mid=$(curl -fsS -m 10 -X POST "$API/info" -H 'content-type: application/json' \
+    -d '{"type":"allMids"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["BTC"])')
+  lower=$(python3 -c "print(int(float('$mid') * 0.975))")
+  upper=$(python3 -c "print(int(float('$mid') * 1.025))")
+  sed -i.bak -e "s/REPLACE_LOWER_PRICE/$lower/" -e "s/REPLACE_UPPER_PRICE/$upper/" "$1"
+  rm -f "$1.bak"
+  say "Grid band set to $lower - $upper around BTC $mid. Re-run this script to re-centre it."
+}
+
+# --- 3. Paper config: same preset, simulated orders and balance, no account or key -----------------
+# Its own folder, so paper state and logs never mix with the live bot's .glyde-mm.
+mkdir -p "$dir/paper"
+sed -e 's/^mode: live/mode: paper/' "$template" >"$dir/paper/paper.yaml"
+centre_grid "$dir/paper/paper.yaml"
+cat >"$dir/paper.sh" <<EOF
+#!/usr/bin/env bash
+# Paper session: real Glyde prices, simulated orders. No key needed; nothing reaches Glyde.
+#   paper.sh [duration]   e.g. 90s, 10m, 1h (default 10m). Ctrl-C stops early.
+set -euo pipefail
+export PATH="\$HOME/.local/bin:\$PATH"
+cd "$dir/paper"
+report="paper-\$(date -u +%Y%m%dT%H%M%SZ).json"
+glyde-mm paper paper.yaml --duration "\${1:-10m}" --report "\$report" 2>&1 | tee -a paper.log
+echo "Result saved to $dir/paper/\$report"
+EOF
+chmod 700 "$dir/paper.sh"
+if [[ "$paper_only" == 1 ]]; then
+  say "Paper setup ready in $dir. Run a 90-second session with:"
+  printf '  %s/paper.sh 90s\n' "$dir"
+  printf '\nFor live trading later, run in your own terminal: bash scripts/founder-setup.sh %s\n' "$preset"
+  exit 0
+fi
+
+# --- 4. Account details (Glyde: Settings > API keys > Bot settings) --------------------------------
+owner="${GLYDE_OWNER:-}" vault="${GLYDE_VAULT:-}"
+if [[ -z "$owner" || -z "$vault" ]]; then
+  [[ -t 0 ]] || die "set GLYDE_OWNER and GLYDE_VAULT, or run this in your own terminal"
+  say "Your Glyde account (public addresses from Settings > API keys > Bot settings)"
+  [[ -n "$owner" ]] || read -r -p "Account (user) address: " owner
+  [[ -n "$vault" ]] || read -r -p "Vault address (vault_address): " vault
+fi
+[[ "$owner" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "the account address must be 0x followed by 40 hex characters"
+[[ "$vault" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "the vault address must be 0x followed by 40 hex characters"
+
 if [[ -s "$dir/.agent-key" ]]; then
-  say "Keeping the API wallet key already saved in $dir/.agent-key"
+  chmod 600 "$dir/.agent-key"
+  say "Keeping the API key already saved in $dir/.agent-key"
 else
-  say "API (agent) wallet private key. Typing is hidden; it is saved only to $dir/.agent-key"
+  [[ -t 0 ]] || die "no key in $dir/.agent-key yet. Run this script in your own terminal so you can type it hidden."
+  say "API key private key (shown once when you generated it). Typing is hidden; it is saved only to $dir/.agent-key"
   read -r -s -p "Agent private key: " key
   echo
   [[ "$key" =~ ^(0x)?[0-9a-fA-F]{64}$ ]] || die "the key must be 64 hex characters (optionally 0x-prefixed)"
@@ -73,29 +127,13 @@ else
   unset key
 fi
 
-# --- 4. Config ----------------------------------------------------------------------------------
-template="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/configs/founders/$preset.yaml"
-if [[ -f "$template" ]]; then
-  cp "$template" "$dir/live.yaml.template"
-else
-  curl -fsSL "$RAW_URL/$preset.yaml" -o "$dir/live.yaml.template"
-fi
+# --- 5. Live config -----------------------------------------------------------------------------
 sed -e "s/REPLACE_WITH_YOUR_PUBLIC_GLYDE_ACCOUNT_ADDRESS/$owner/" \
     -e "s/REPLACE_WITH_YOUR_ASSIGNED_PUBLIC_VAULT_ADDRESS/$vault/" \
-    "$dir/live.yaml.template" >"$dir/live.yaml"
-rm -f "$dir/live.yaml.template"
+    "$template" >"$dir/live.yaml"
+centre_grid "$dir/live.yaml"
 
-if grep -q REPLACE_LOWER_PRICE "$dir/live.yaml"; then
-  mid=$(curl -fsS -m 10 -X POST "$API/info" -H 'content-type: application/json' \
-    -d '{"type":"allMids"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["BTC"])')
-  lower=$(python3 -c "print(int(float('$mid') * 0.975))")
-  upper=$(python3 -c "print(int(float('$mid') * 1.025))")
-  sed -i.bak -e "s/REPLACE_LOWER_PRICE/$lower/" -e "s/REPLACE_UPPER_PRICE/$upper/" "$dir/live.yaml"
-  rm -f "$dir/live.yaml.bak"
-  say "Grid band set to $lower - $upper around BTC $mid. Re-run this script to re-centre it."
-fi
-
-# --- 5. Start/stop scripts ----------------------------------------------------------------------
+# --- 6. Start/stop scripts ----------------------------------------------------------------------
 cat >"$dir/start.sh" <<EOF
 #!/usr/bin/env bash
 # Preflight then start immediately (a preflight PASS expires after 5 minutes).
@@ -124,7 +162,7 @@ glyde-mm stop live.yaml
 EOF
 chmod 700 "$dir/start.sh" "$dir/stop.sh"
 
-# --- 6. Check -----------------------------------------------------------------------------------
+# --- 7. Check -----------------------------------------------------------------------------------
 say "Checking the config against Glyde (read-only)"
 if (cd "$dir" && GLYDE_API_PRIVATE_KEY="$(cat .agent-key)" glyde-mm preflight live.yaml); then
   say "Ready. Start the bot with:"

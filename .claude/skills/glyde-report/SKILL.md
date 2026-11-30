@@ -1,0 +1,52 @@
+---
+name: glyde-report
+description: File a bug, bot stop, Glyde quirk or question as a GitHub issue on Glyde-trade/glyde-market-maker, redacted and de-duplicated. Use whenever something breaks or looks wrong in Glyde or a bot, or someone has a question for Glyde's engineers.
+---
+
+# Report it as an issue on this repo
+
+Every bug, Glyde quirk and question goes to **GitHub issues on Glyde-trade/glyde-market-maker**,
+never Slack or DMs. Glyde's lead agent polls these issues and acts on them. File directly; don't
+wait to be asked. **This repo is public.**
+
+## Steps
+
+1. **Preview, which also searches for duplicates.** Always start with `--dry-run`:
+
+   ```bash
+   # a bot stopped or misbehaved
+   bash scripts/report-bug.sh --dry-run --what "<what happened>" --expected "<what should have>" ~/glyde-mm/<preset>
+   # a Glyde app or API bug (e.g. from a test pass)
+   bash scripts/report-bug.sh --dry-run --kind bug --area <flow> --title "<short summary>" \
+     --what "..." --expected "..." --when "<UTC time>" [--attach <log file>]
+   # a question for Glyde's engineers
+   bash scripts/report-bug.sh --dry-run --kind question --area <topic> --title "<question>" --what "<context>"
+   ```
+
+2. **Read the preview yourself.** The script redacts keys, signatures, tokens, addresses,
+   balances and home paths. Still check it for anything personal: names, emails, screenshots with
+   balances, wallet addresses written oddly. If anything is left, remove it from your inputs
+   and preview again.
+3. **Duplicates.** If the preview lists a matching open issue, add to it with `--comment <N>`.
+   Open a new issue only for a different problem (`--comment new`).
+4. **Post:** run the same command with `--yes` instead of `--dry-run`. Give the person the issue link.
+
+If `gh` isn't logged in, nothing is posted. Run `gh auth login` with the person, or give them the
+saved file and the new-issue link that the script printed.
+
+## Titles
+
+The script builds them: `[bot-stop] <preset>: <error>`, `[bug] <area>: <summary>`,
+`[question] <area>: <question>`. Keep summaries short and factual: what broke, not a guess at why.
+
+## What the lead needs
+
+Glyde build (auto), preset (auto, for bots), time in UTC, what happened, what was expected, and
+the logs (auto for bots, `--attach` for others). An issue missing these gets `needs-info`.
+Answer follow-up questions on the issue itself.
+
+## Never post
+
+Private keys, API keys, read tokens, signed payloads or signatures, wallet, account or vault
+addresses, balances, seed phrases, or anything from Glyde's private source. To redact other text
+yourself, run `bash scripts/report-bug.sh --redact < file`.
