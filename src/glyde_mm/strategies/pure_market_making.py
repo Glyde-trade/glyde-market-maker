@@ -749,10 +749,20 @@ class PureMarketMakingStrategy:
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             elif result.status == "rejected":
-                # The venue refused it (not the risk guard): retry behind the refused price.
+                # The venue refused it (not the risk guard): its book is ahead of ours, often by
+                # more than a tick, so each retry steps back a quote spread, doubling.
                 if (result.error or "").startswith("order refused"):
                     self._retry_refused = refused = True
-                    self._fence(order.side, order.price)
+                    spread = (
+                        self.config.bid_spread if order.side == "buy" else self.config.ask_spread
+                    )
+                    step = max(
+                        order.price * spread * 2**self._refused_streak, self.context.price_tick
+                    )
+                    self._fence(
+                        order.side,
+                        order.price - step if order.side == "buy" else order.price + step,
+                    )
             else:
                 raise RuntimeError("order outcome unknown")
         self._active_since = min(self._placed_at.values(), default=None)

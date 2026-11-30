@@ -4,6 +4,10 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- A refused re-quote retries a quote spread behind its refused price, doubling per refusal,
+  not one tick: Glyde refused refills one tick apart ("Order rejected by current engine
+  constraints") until the action cap ran out, its book several dollars ahead of the bot's.
+
 ## [0.7.11]
 
 - After a fill, that side's refill rests one tick behind the trade price, and a quote the venue
