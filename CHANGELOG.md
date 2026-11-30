@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.11]
+
 - After a fill, that side's refill rests one tick behind the trade price, and a quote the venue
   refuses retries one tick behind its refused price: the bot's book can lag a taker that
   traded through. Repeated refusals back off 1s, 2s, 4s up to `order_refresh_time`, so they
