@@ -135,3 +135,14 @@ def test_run_log_records_stream_faults_but_never_free_text(tmp_path):
         text = log.path.read_text()
     assert '"event":"stream_fault"' in text and '"cause":"KeyError"' in text
     assert "secret" not in text
+
+
+def test_run_log_records_order_refusal_codes_only(tmp_path):
+    with RunLog(tmp_path / "logs", mode="live", strategy="pure_market_making") as log:
+        log.emit("order_refused", code="POST_ONLY_WOULD_CROSS", side="buy")
+        log.emit("order_refused", code=None, side="sell")
+        for bad in ({"code": "would cross 60245", "side": "buy"}, {"code": None, "side": "x"}):
+            with pytest.raises(ValueError):
+                log.emit("order_refused", **bad)
+        text = log.path.read_text()
+    assert text.count('"event":"order_refused"') == 2 and "60245" not in text

@@ -752,9 +752,10 @@ class PureMarketMakingStrategy:
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             elif result.status == "rejected":
-                # The venue refused it (not the risk guard): its book is ahead of ours, often by
-                # more than a tick, so each retry steps back a quote spread, doubling.
-                if (result.error or "").startswith("order refused"):
+                # Glyde's book was ahead of ours, often by more than a tick: each retry steps
+                # back a quote spread, doubling. Other refusals (margin, reduce-only, ...) do
+                # not clear by re-pricing and wait for the next refresh.
+                if result.code == "POST_ONLY_WOULD_CROSS":
                     self._retry_refused = refused = True
                     spread = (
                         self.config.bid_spread if order.side == "buy" else self.config.ask_spread

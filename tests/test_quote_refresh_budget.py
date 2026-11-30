@@ -341,11 +341,12 @@ async def test_a_refused_re_quote_is_retried_within_seconds_not_at_the_next_refr
     now[0] = 5.0
     await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
     client.outcome, client.error = "rejected", "order refused"
+    client.code = "POST_ONLY_WOULD_CROSS"
     await strategy.on_tick(5)
     assert actions(client) == [("place", 2), ("place", 1)]
     assert [o.side for o in strategy._active.values()] == ["sell"]
 
-    client.outcome, client.error = "resting", None
+    client.outcome, client.error, client.code = "resting", None, None
     now[0] = 5.5
     await strategy.on_tick(5.5)
     assert actions(client) == [("place", 2), ("place", 1)]  # Not before the retry delay.
@@ -380,6 +381,7 @@ async def test_a_refused_re_quote_steps_back_a_widening_spread_and_backs_off():
     now[0] = 5.0
     await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
     client.outcome, client.error = "rejected", "order refused: Post only order would cross"
+    client.code = "POST_ONLY_WOULD_CROSS"
     attempts = []
     for tick in range(5, 25):
         now[0] = float(tick)
@@ -398,11 +400,68 @@ async def test_a_refused_re_quote_steps_back_a_widening_spread_and_backs_off():
     assert all(step <= p * D("0.08") + D("0.02") for step, p in zip(steps, prices, strict=False))
     assert prices[-1] > 0
 
-    client.outcome, client.error = "resting", None
+    client.outcome, client.error, client.code = "resting", None, None
     now[0] = 36.0
     await strategy.on_tick(36)
     assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"]
     assert strategy._refused_streak == 0
+
+
+async def test_a_margin_refusal_is_not_re_priced_and_waits_for_the_next_refresh():
+    # Glyde #9766: only a post-only cross clears by re-pricing; a margin refusal backs off.
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
+    client.outcome, client.error = "rejected", "order refused: insufficient margin"
+    client.code = "INSUFFICIENT_MARGIN"
+    await strategy.on_tick(5)
+    refused = client.calls[-1][1][0]
+    for t in (6.5, 30.0):
+        now[0] = t
+        await strategy.on_tick(t)
+    assert actions(client) == [("place", 2), ("place", 1)]
+    client.outcome, client.error, client.code = "resting", None, None
+    now[0] = 66.0
+    await strategy.on_tick(66)
+    retried = client.calls[-1][1][0]
+    assert retried.side == "buy" and retried.price >= refused.price  # Not stepped back.
+
+
+def test_order_receipts_carry_glyde_refusal_codes():
+    client = live_client(httpx.MockTransport(lambda request: httpx.Response(500)))
+    orders = [
+        OrderRequest("BTC", side, D("0.00018"), D(price), client_order_id=bot_client_order_id())
+        for side, price in (("buy", "60357"), ("sell", "60400"), ("sell", "60410"))
+    ]
+    receipt = {
+        "status": "ok",
+        "response": {
+            "type": "order",
+            "data": {
+                "statuses": [
+                    {"error": "Post-only order would cross best ask 60350 on Hyperliquid"},
+                    {"resting": {"oid": 7}},
+                    {"error": "Insufficient margin"},
+                ],
+                "codes": ["POST_ONLY_WOULD_CROSS", None, "INSUFFICIENT_MARGIN"],
+            },
+        },
+    }
+    results = client._order_results(receipt, orders)
+    assert [(r.status, r.code) for r in results] == [
+        ("rejected", "POST_ONLY_WOULD_CROSS"),
+        ("resting", None),
+        ("rejected", "INSUFFICIENT_MARGIN"),
+    ]
+    assert results[0].error == (
+        "order refused: Post-only order would cross best ask 60350 on Hyperliquid"
+    )
+    del receipt["response"]["data"]["codes"]
+    assert client._order_results(receipt, orders)[0].code is None
 
 
 async def test_a_risk_guard_refusal_waits_for_the_next_refresh():

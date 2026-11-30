@@ -112,6 +112,8 @@ class OrderResult:
     order_id: str | None = None
     client_order_id: str | None = None
     error: str | None = None
+    # Glyde's stable refusal code (response.data.codes), e.g. POST_ONLY_WOULD_CROSS.
+    code: str | None = None
 
 
 @dataclass(frozen=True)

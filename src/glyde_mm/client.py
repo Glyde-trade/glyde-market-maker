@@ -147,6 +147,7 @@ ENGINE_UNAVAILABLE_REASONS = frozenset(
 _ENGINE_UNAVAILABLE_TEXT = "trading is unavailable"
 _RATE_LIMITED_TEXT = re.compile(r"rate.?limit|too many requests|budget", re.IGNORECASE)
 RATE_LIMIT_RETRY_MAX_SECONDS = 300.0
+_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _REFUSAL_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;'()/_-]{0,199}")
 _RESUBSCRIBE_TEXT = {
     "Glyde: resnapshot required": "RESNAPSHOT_REQUIRED",
@@ -740,7 +741,11 @@ class OneApiClient:
         self, result: dict[str, Any], orders: Sequence[OrderRequest]
     ) -> list[OrderResult]:
         responses = []
-        for request, status in zip(orders, self._statuses(result, len(orders)), strict=True):
+        statuses = self._statuses(result, len(orders))
+        codes = result["response"]["data"].get("codes")
+        if not isinstance(codes, list) or len(codes) != len(statuses):
+            codes = [None] * len(statuses)
+        for request, status, code in zip(orders, statuses, codes, strict=True):
             if not isinstance(status, dict) or len(status) != 1:
                 raise OutcomeUnknown("unrecognized or contradictory order receipt")
             if "error" in status and isinstance(status["error"], str):
@@ -749,6 +754,7 @@ class OneApiClient:
                         "rejected",
                         client_order_id=request.client_order_id,
                         error=f"order refused{refusal_text(status['error'])}",
+                        code=code if isinstance(code, str) and _CODE.fullmatch(code) else None,
                     )
                 )
                 continue
