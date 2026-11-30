@@ -547,3 +547,25 @@ def test_order_receipts_carry_glyde_refusal_codes():
     )
     del receipt["response"]["data"]["codes"]
     assert client._order_results(receipt, orders)[0].code is None
+
+
+async def test_a_refused_side_never_rests_further_than_eight_spreads_from_its_target():
+    # 30 Nov 16:54: bids refused for something other than a cross walked to 22% under the market.
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
+    client.outcome, client.error = "rejected", "order refused: Order rejected by current engine"
+    client.code = "POST_ONLY_WOULD_CROSS"
+    prices = []
+    for tick in range(5, 200):
+        now[0] = float(tick)
+        calls = len(client.calls)
+        await strategy.on_tick(float(tick))
+        if len(client.calls) > calls and client.calls[-1][0] == "place":
+            prices.append(client.calls[-1][1][0].price)
+    target = D("99")  # 1% under the 100 mid.
+    assert len(prices) > 20
+    assert min(prices) >= target - target * D("0.08") - D("0.01")

@@ -361,10 +361,16 @@ class PureMarketMakingStrategy:
         if fence is None:
             return order
         tick = self.context.price_tick
+        # Never further than this from the target: refusals that are not crosses (a price band)
+        # would otherwise walk the quote away from the market for good (30 Nov 16:54).
+        spread = self.config.bid_spread if order.side == "buy" else self.config.ask_spread
+        reach = max(order.price * spread * REFUSED_STEP_MAX_SPREADS, tick)
         if order.side == "buy" and order.price >= fence:
-            return quantized_order(self.context, order.side, fence - tick, order.quantity)
+            price = max(fence - tick, order.price - reach)
+            return quantized_order(self.context, order.side, price, order.quantity)
         if order.side == "sell" and order.price <= fence:
-            return quantized_order(self.context, order.side, fence + tick, order.quantity)
+            price = min(fence + tick, order.price + reach)
+            return quantized_order(self.context, order.side, price, order.quantity)
         return order
 
     async def on_book(self, book: Book) -> None:

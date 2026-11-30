@@ -733,6 +733,9 @@ async def _run_session(
                             paper_result.pause("gap")
                         raise OneApiError("paper source requires a fresh snapshot")
                     if live is not None and frame.get("channel") == "mmOwner":
+                        # Before the account: a transfer out must not first count as loss.
+                        if frame.get("transfer") is not None:
+                            guard.note_transfer(frame["transfer"])
                         await managed.refresh_account()
                         for fill in frame["fills"]:
                             metrics.fill(fill.symbol)

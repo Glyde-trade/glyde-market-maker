@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- A refused side's retries stay within 8 quote spreads of the live target: refusals that are not
+  crosses (a price band) walked a bid to 22% under the market on 30 Nov 16:54.
+- Transfers are measured per owner cut: cash beyond what that cut's fills explain (closedPnl less
+  fees, any coin) moves the daily-loss baseline, even when a fill lands in the same cut. Each
+  move is logged. Replaces 0.7.18's position-unchanged heuristic, which missed a 12.99613 USDC
+  return that arrived with a fill.
+
 ## [0.7.18]
 
 - The daily-loss baseline moves with deposits, withdrawals and transfers: a cash change between

@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -177,10 +178,14 @@ class LiveStateClient:
         self._events: asyncio.Queue[JsonObject | None] = asyncio.Queue(32)
         # Owner cuts coalesce into one queued event carrying every fill not yet delivered.
         self._fills: list[Fill] = []
+        # Transfers detected by owner cuts not yet delivered, summed like the queued fills.
+        self._transfer = Decimal(0)
         self._owner_queued = False
         self._changed = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._seen_fills: dict[tuple[str, str], JsonObject] = {}
+        # Cash (equity less unrealised P&L) at this stream's last owner cut.
+        self._cash: Decimal | None = None
         self._terminal: set[str] = set()
         self._cancelled: dict[str, str] = {}
         self._awaiting: dict[str, OrderResult] = {}
@@ -237,6 +242,8 @@ class LiveStateClient:
         if frame.get("channel") == "mmOwner":
             # Account state is already applied; the consumer needs only the undelivered fills.
             self._fills.extend(frame["fills"])
+            if frame.get("transfer") is not None:
+                self._transfer += frame["transfer"]
             if len(self._fills) > MAX_UNDELIVERED_FILLS:
                 raise OneApiError("live fill backlog exceeded")
             if self._owner_queued:
@@ -414,7 +421,8 @@ class LiveStateClient:
         if frame.get("channel") != "mmOwner":
             return frame
         fills, self._fills, self._owner_queued = self._fills, [], False
-        return {"channel": "mmOwner", "fills": fills}
+        transfer, self._transfer = self._transfer, Decimal(0)
+        return {"channel": "mmOwner", "fills": fills, "transfer": transfer or None}
 
     async def close(self) -> None:
         self.invalidate("live stream closed")
@@ -633,6 +641,8 @@ class LiveStateClient:
             raise OneApiError("invalid streamed fills")
         fills = []
         seen = dict(self._seen_fills)
+        # Cash this cut's new fills moved, any coin: realised P&L less fees; None if unknown.
+        traded: Decimal | None = Decimal(0)
         for row in fill_rows:
             oid = str(row["oid"])
             tid = str(row["tid"])
@@ -657,8 +667,11 @@ class LiveStateClient:
                 decimal(row["fee"]),
                 row.get("cloid"),
                 tid,
+                decimal(row["closedPnl"]) if row.get("closedPnl") is not None else None,
             )
             seen[identity] = row
+            if traded is not None:
+                traded = None if fill.closed_pnl is None else traded + fill.closed_pnl - fill.fee
             if not initial and fill.symbol in self.config.symbols:
                 fills.append(fill)
             if not any(order.order_id == oid for order in orders):
@@ -672,4 +685,11 @@ class LiveStateClient:
         self.check()
         if self.metrics:
             self.metrics.account_cut(account.received_at, stamp / 1000)
-        self._emit({"channel": "mmOwner", "fills": fills})
+        cash = None if account.unrealized_pnl is None else account.equity - account.unrealized_pnl
+        transfer = None
+        if not initial and cash is not None and self._cash is not None and traded is not None:
+            # Cash that moved beyond what this cut's fills explain: a deposit, withdrawal or
+            # transfer (or funding), never trading P&L.
+            transfer = cash - self._cash - traded
+        self._cash = cash
+        self._emit({"channel": "mmOwner", "fills": fills, "transfer": transfer})

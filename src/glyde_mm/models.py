@@ -134,6 +134,8 @@ class Fill:
     fee: Decimal = Decimal("0")
     client_order_id: str | None = None
     trade_id: str | None = None
+    # Glyde's realised P&L for this fill (userFills closedPnl), before fees.
+    closed_pnl: Decimal | None = None
 
 
 class TradingClient(Protocol):
