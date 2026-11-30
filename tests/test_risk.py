@@ -729,23 +729,22 @@ def test_each_order_glyde_refuses_is_reported_with_its_code():
 
 
 def test_a_transfer_out_or_back_is_not_daily_loss_or_gain():
-    # 30 Nov 14:45: 30 USDC sent from the shared test account counted as a 30 USD loss.
-    g, _ = guard()  # max_daily_loss 5.
-    held = {"BTC": D("0.004")}
-    g.update_account(Account(equity=D("100"), positions=held, unrealized_pnl=D("0")))
-    g.update_account(Account(equity=D("70"), positions=held, unrealized_pnl=D("0")))
+    # 30 Nov: 30 and then 13 USDC sent out of and back into the shared test account.
+    g, _ = guard()  # Day starts at equity 100; max_daily_loss 5.
+    g.note_transfer(D("-30"))  # Noted before the cut that carries it, as the runner does.
+    g.update_account(Account(equity=D("70")))
     assert g.loss_headroom() == 1 and g.halted is None
-    g.update_account(Account(equity=D("100"), positions=held, unrealized_pnl=D("0")))
-    assert g.loss_headroom() == 1  # The transfer back is not a gain either.
-    g.update_account(Account(equity=D("97.5"), positions=held, unrealized_pnl=D("-2.5")))
-    assert g.loss_headroom() == 1  # A real mark-to-market loss still counts: half the budget.
+    g.note_transfer(D("30"))  # The transfer back is not a gain either.
+    g.update_account(Account(equity=D("100")))
+    assert g.loss_headroom() == 1
+    g.update_account(Account(equity=D("97.5")))
+    assert g.loss_headroom() == 1  # Real loss still counts: half the budget used.
     with pytest.raises(RiskViolation, match="daily_loss"):
-        g.update_account(Account(equity=D("95"), positions=held, unrealized_pnl=D("-5")))
+        g.update_account(Account(equity=D("95")))
 
 
-def test_a_cash_change_with_a_fill_stays_in_the_days_pnl():
+def test_a_cash_move_below_a_cent_stays_in_the_days_pnl():
     g, _ = guard()
-    g.update_account(Account(equity=D("100"), positions={}, unrealized_pnl=D("0")))
-    # The position changed, so the cash move is a fill's realised P&L and fees, not a transfer.
-    g.update_account(Account(equity=D("97"), positions={"BTC": D("0.01")}, unrealized_pnl=D("0")))
+    g.note_transfer(D("-0.004"))  # Funding-sized: not a transfer.
+    g.update_account(Account(equity=D("97")))
     assert g.loss_headroom() == D("0.8")

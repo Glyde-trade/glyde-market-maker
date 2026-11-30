@@ -408,3 +408,33 @@ async def test_unparseable_bot_open_order_still_refuses_the_snapshot():
     state = LiveStateClient(None, config())
     with pytest.raises(OneApiError, match="invalid streamed open order"):
         seed(state, owner_roots(OWNER, orders=[open_order(7, "0", "0x676d6d31" + "a" * 24)]))
+
+
+async def test_an_owner_cut_reports_cash_its_fills_do_not_explain_as_a_transfer(monkeypatch):
+    # 30 Nov 16:30: 13 USDC left the account and 12.99613 came back in a cut with a fill.
+    fake, http, _, state, stream = await started(monkeypatch)
+    try:
+        while not state._events.empty():
+            await anext(stream)
+        fake.ledger._cash[OWNER] -= D("13")
+        fake.emit_owner()
+        await asyncio.sleep(0)
+        transfers = []
+        while not state._events.empty():
+            frame = await anext(stream)
+            if frame.get("channel") == "mmOwner":
+                transfers.append(frame["transfer"])
+        assert transfers and transfers[-1] == D("-13")
+        await state.place_orders([OrderRequest("BTC", "buy", D("0.1"), D(100), "0x" + "b" * 32)])
+        fake.ledger.market_order("BTC", buy=False, size="0.1")  # A fill in the same cut.
+        fake.ledger._cash[OWNER] += D("12.99613")
+        fake.emit_owner()
+        await asyncio.sleep(0)
+        transfers = []
+        while not state._events.empty():
+            frame = await anext(stream)
+            if frame.get("channel") == "mmOwner":
+                transfers.append((frame["transfer"], len(frame["fills"])))
+        assert (D("12.99613"), 1) in transfers
+    finally:
+        await finish(http, state, stream)
