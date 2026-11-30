@@ -71,25 +71,22 @@ async def test_action_cap_defers_a_refresh_until_the_minute_budget_frees():
     await strategy.on_book(book("102", timestamp=2))
     await strategy.on_tick(31)
     # Two entries left this minute: the ask now inside the spread must go and is replaced at
-    # once; the quotes that are only re-priced keep resting until the whole re-price fits.
+    # once; quotes that are only re-priced keep resting.
     assert actions(client) == [("place", 4), ("cancel", 1), ("place", 1)]
     assert sorted(o.side for o in strategy._active.values()) == ["buy", "buy", "sell", "sell"]
     assert not strategy.blocked
 
     for t in (45.0, 61.0):
         now[0] = t
-        await strategy.on_tick(t)  # Three to re-price, six entries needed: still waiting.
+        await strategy.on_tick(t)  # Half of the cap stays free to refill levels fills empty.
         assert len(client.calls) == 3
 
     now[0] = 92.0
     await strategy.on_tick(92)
-    assert actions(client)[3:] == [("cancel", 3), ("place", 3)]
-    assert sorted(o.price for o in strategy._active.values()) == [
-        D("99.96"),
-        D("100.98"),
-        D("103.02"),
-        D("104.04"),
-    ]
+    # Re-prices go one quote at a time beside that reserve, the book two-sided throughout.
+    assert actions(client)[3:] == [("cancel", 1), ("place", 1)]
+    assert D("100.98") in [o.price for o in strategy._active.values()]
+    assert sorted(o.side for o in strategy._active.values()) == ["buy", "buy", "sell", "sell"]
 
 
 async def test_rate_limit_refusal_backs_off_and_keeps_resting_quotes():
@@ -372,3 +369,29 @@ async def test_repeated_fills_keep_both_sides_quoted_under_the_action_cap():
         assert oid not in strategy._active, step
         assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"], step
     assert sum(len(rows) for _, rows in client.calls) <= 10
+
+
+async def test_a_steady_stream_of_fills_is_re_quoted_without_waiting_for_the_minute():
+    # 30 Nov 02:5x on 0.7.8: fills every 10-60s each also re-priced the other side, which spent
+    # the 10/min cap; the next fill's empty level then waited ~61s for the minute to roll.
+    client, now, strategy = setup(
+        order_levels=1,
+        max_quote_actions_per_minute=10,
+        inventory_skew_enabled=True,
+        order_refresh_tolerance_pct=D("0.02"),
+    )
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    for step in range(1, 13):
+        now[0] = 10.0 * step
+        side = "buy" if step % 3 else "sell"
+        oid, order = next((o, q) for o, q in strategy._active.items() if q.side == side)
+        delta = order.quantity if side == "buy" else -order.quantity
+        held = client.current.positions.get("BTC", D(0))
+        client.current = Account(D(10000), {"BTC": held + delta})
+        await strategy.on_fill(
+            Fill("BTC", side, order.quantity, order.price, oid, trade_id=f"t{step}")
+        )
+        await strategy.on_tick(now[0])
+        assert oid not in strategy._active, step
+        assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"], step
