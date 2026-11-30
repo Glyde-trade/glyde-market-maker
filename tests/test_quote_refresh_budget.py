@@ -386,14 +386,17 @@ async def test_a_refused_re_quote_steps_back_a_widening_spread_and_backs_off():
         await strategy.on_tick(float(tick))
         if client.calls[-1][0] == "place" and len(client.calls) - 1 > len(attempts):
             attempts.append((tick, client.calls[-1][1][0].price))
-    # Retries back off 1s, 2s, 4s, 8s. 30 Nov 04:27: the venue's book ran several dollars
-    # ahead and one-tick steps were refused until the action cap ran out, so each retry
-    # steps back a quote spread (1%), doubling.
-    assert [t for t, _ in attempts] == [5, 6, 8, 12, 20]
+    # Retries back off 1s, 2s, then every 4s: 30 Nov 05:30 a fast fall refused retries until
+    # an uncapped backoff summed to a minute. 30 Nov 04:27: the venue's book ran several
+    # dollars ahead and one-tick steps were refused until the action cap ran out, so each
+    # retry steps back a quote spread (1%), doubling up to 8 spreads.
+    assert [t for t, _ in attempts] == [5, 6, 8, 12, 16, 20, 24]
     prices = [p for _, p in attempts]
     steps = [a - b for a, b in zip(prices, prices[1:], strict=False)]
     assert steps[0] >= prices[0] * D("0.01")
-    assert all(b > a for a, b in zip(steps, steps[1:], strict=False))
+    assert all(b > a for a, b in zip(steps[:3], steps[1:3], strict=False))
+    assert all(step <= p * D("0.08") + D("0.02") for step, p in zip(steps, prices, strict=False))
+    assert prices[-1] > 0
 
     client.outcome, client.error = "resting", None
     now[0] = 36.0
