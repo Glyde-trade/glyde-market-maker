@@ -1,0 +1,57 @@
+name: Bug
+description: Something in Glyde (app, API, deposits, orders, RFQ) is broken or wrong.
+title: '[bug] <area>: '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repo is **public**. `bash scripts/report-bug.sh` fills this in and redacts it for you.
+        Search open issues first and comment on a match instead of opening a duplicate.
+  - type: input
+    id: build
+    attributes:
+      label: Glyde env and build
+      description: Output of `curl -s https://api.glyde.trade/api/version` (the sha), plus web / iOS / Android and browser.
+      placeholder: 61ecdc38, web, Chrome 141
+    validations:
+      required: true
+  - type: input
+    id: area
+    attributes:
+      label: Area
+      placeholder: orders, amend, tp-sl, rfq, deposits, withdrawals, reconnect, ...
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: Time (UTC)
+      placeholder: 2026-11-30T04:15Z
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Redacted output of scripts/report-bug.sh, the terminal tail, or console errors.
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public repo check
+      options:
+        - label: No keys, tokens, signed payloads, wallet/account/vault addresses or balances are included.
+          required: true

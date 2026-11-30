@@ -1,0 +1,28 @@
+name: Question
+description: A question for Glyde's engineers, or behavior you're not sure is a bug.
+title: '[question] <area>: '
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repo is **public**. `bash scripts/report-bug.sh` fills this in and redacts it for you.
+        Search open issues first and comment on a match instead of opening a duplicate.
+  - type: input
+    id: build
+    attributes:
+      label: Glyde env and build
+      description: Output of `curl -s https://api.glyde.trade/api/version` (the sha), plus web / iOS / Android and browser.
+      placeholder: 61ecdc38, web, Chrome 141
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Question and context
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: Time (UTC), if it's about something you saw

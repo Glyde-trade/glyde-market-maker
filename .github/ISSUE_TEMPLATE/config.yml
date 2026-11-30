@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Using Claude Code? Let it file the issue
+    url: https://github.com/Glyde-trade/glyde-market-maker/blob/master/.claude/skills/glyde-report/SKILL.md
+    about: Ask your agent to "report this bug"; scripts/report-bug.sh fills these fields in and redacts them.
