@@ -273,6 +273,7 @@ class PureMarketMakingStrategy:
         self._last_band: tuple[bool, bool] | None = None
         self._last_tick = -math.inf
         self._fill_generation = 0
+        self._filled: set[str] = set()  # Tracked orders a fill touched; replaced at once.
         self._ping_pong_side: str | None = None
         self._ping_fills: set[tuple[str, str]] = set()
         self._needs_refresh = False
@@ -383,6 +384,8 @@ class PureMarketMakingStrategy:
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             # Fill callbacks trigger a fresh account read; they never release tracked orders.
+            if fill.order_id in self._active:
+                self._filled.add(fill.order_id)
             self._fill_generation += 1
             self._needs_refresh = True
 
@@ -457,6 +460,7 @@ class PureMarketMakingStrategy:
         for oid in order_ids:
             self._active.pop(oid, None)
             self._placed_at.pop(oid, None)
+            self._filled.discard(oid)
 
     def _record_actions(self, count: int) -> None:
         self._action_times.extend([self.context.clock()] * count)
@@ -582,7 +586,12 @@ class PureMarketMakingStrategy:
         for oid, order in self._active.items():
             match = None
             age = now - self._placed_at.get(oid, now)
-            if age < self.config.max_order_age and not self._order_must_go(order, mid):
+            # A filled order matches its level yet rests no longer (or only partly): replace it.
+            if (
+                oid not in self._filled
+                and age < self.config.max_order_age
+                and not self._order_must_go(order, mid)
+            ):
                 match = next(
                     (
                         target
@@ -663,6 +672,7 @@ class PureMarketMakingStrategy:
         async with self._lock:
             await self.context.client.cancel_all(self.context.symbol)
             self._active.clear()
+            self._filled.clear()
             self._placed_at.clear()
             self._ping_fills.clear()
             self._active_since = None
