@@ -4,6 +4,12 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.21]
+
+- A prior run's order_outcome_unknown latch (a placement in flight when the run stopped) now
+  resolves on the same venue proof as a cancel latch, including 0.7.20's never-placed check.
+  Only cancel latches could resolve before, so on 30 Nov 17:32 every start still exited.
+
 ## [0.7.20]
 
 - A prior run's cancel latch no longer blocks every start when it names a placement Glyde never

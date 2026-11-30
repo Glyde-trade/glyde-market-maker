@@ -128,6 +128,10 @@ def _matches(request: CancelRequest, order: OpenOrder | HistoricalOrder) -> bool
     )
 
 
+# Durable latches a prior run leaves; venue proof that every original is closed clears either.
+OUTCOME_LATCHES = ("order_outcome_unknown", "cancel_outcome_unknown")
+
+
 def venue_proves_closed(
     requests: Sequence[CancelRequest],
     open_orders: Sequence[OpenOrder],
@@ -248,7 +252,7 @@ class RiskGuard:
         if (
             not isinstance(record, dict)
             or set(record) != {"reason", "originals"}
-            or record["reason"] not in ("order_outcome_unknown", "cancel_outcome_unknown")
+            or record["reason"] not in OUTCOME_LATCHES
             or not isinstance(record["originals"], list)
         ):
             raise ValueError("invalid execution state")
@@ -376,7 +380,7 @@ class RiskGuard:
     ) -> bool:
         """Clear a durable cancel latch only when the venue proves every original terminal."""
         record = self._execution
-        if record is None or record["reason"] != "cancel_outcome_unknown":
+        if record is None or record["reason"] not in OUTCOME_LATCHES:
             return False
         if not venue_proves_closed(
             self.execution_cancellations(None), open_orders, history, never_placed
@@ -763,7 +767,7 @@ class RiskManagedClient:
                 self._retire_owned(symbol)
                 raise VenueSweepDeferred("venue sweep awaits a fresh snapshot") from error
             failure = failure or error
-        if failure is None and self.guard.halted == "cancel_outcome_unknown":
+        if failure is None and self.guard.halted in OUTCOME_LATCHES:
             # A prior run's latch: re-check once, now the sweep has closed what it names.
             latched = self.guard.execution_cancellations(None)
             if self.order_proof is not None and latched:

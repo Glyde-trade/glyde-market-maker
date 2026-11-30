@@ -41,6 +41,7 @@ from .paper_result import PaperResult
 from .preflight import check_live_exposure
 from .reference import HYPERLIQUID_PUBLIC_URL, ExternalReference
 from .risk import (
+    OUTCOME_LATCHES,
     RiskGuard,
     RiskLimits,
     RiskManagedClient,
@@ -265,7 +266,7 @@ async def _resolve_cancel_latch(
     and late-receipt proof clear it through the same resolver.
     """
     deadline, delay, reported = time.monotonic() + window, RECONNECT_INITIAL_SECONDS, False
-    while guard.halted == "cancel_outcome_unknown":
+    while guard.halted in OUTCOME_LATCHES:
         latched = guard.execution_cancellations(None)
         try:
             if await prove_closed(latched):
@@ -493,7 +494,7 @@ async def _run_session(
             info = getattr(source, "info", None)
             absent: frozenset[str] = frozenset()
             # Only a prior run's latch: mid-run, an unseen cloid may still be in flight.
-            if info is not None and guard.halted == "cancel_outcome_unknown":
+            if info is not None and guard.halted in OUTCOME_LATCHES:
 
                 async def order_status(cloid: str) -> Any:
                     return await info({"type": "orderStatus", "user": config.owner, "oid": cloid})
@@ -510,13 +511,11 @@ async def _run_session(
                 return False
             if live is not None:
                 live.mark_closed(requests)
-            if guard.halted == "cancel_outcome_unknown":
+            if guard.halted in OUTCOME_LATCHES:
+                latch = guard.halted
                 if guard.resolve_cancel_latch(open_orders, history, absent):
                     await guard.flush_state()
-                    report(
-                        "LIVE: cancel_outcome_unknown resolved; "
-                        "order history shows every original closed"
-                    )
+                    report(f"LIVE: {latch} resolved; order history shows every original closed")
                     return True
             report(f"LIVE: order history proves {len(requests)} late-receipt cancel(s) closed")
             return True
