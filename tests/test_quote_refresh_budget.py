@@ -18,7 +18,7 @@ from test_risk import FakeClient, guard
 from glyde_mm import client as client_module
 from glyde_mm.client import EntryBucket, OneApiClient, RateLimited
 from glyde_mm.config import Config
-from glyde_mm.models import CancelRequest, OrderRequest, bot_client_order_id
+from glyde_mm.models import CancelRequest, Fill, OrderRequest, bot_client_order_id
 from glyde_mm.risk import RiskManagedClient
 from glyde_mm.strategies import PureMarketMakingConfig, PureMarketMakingStrategy, StrategyContext
 
@@ -307,3 +307,37 @@ class RateLimitedOnce(FakeClient):
             self.refusals += 1
             raise RateLimited("exchange refused the action: rate limited", 1.0)
         await super().cancel_all(symbol)
+
+
+async def test_a_filled_quote_is_replaced_on_the_next_tick_not_the_next_refresh():
+    # 30 Nov 01:33: the bot's bid filled and the book had no bid until 01:36:46. The filled
+    # order still matched its target level, so changed-levels refreshes kept it as if resting.
+    client, now, strategy = setup(order_refresh_time=60)
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+
+    now[0] = 5.0
+    client.cancel_outcome = "already_closed"
+    await strategy.on_fill(
+        Fill("BTC", "buy", bid.quantity, bid.price, bid_id, client_order_id=bid.client_order_id)
+    )
+    await strategy.on_tick(6)
+    assert actions(client) == [("place", 4), ("cancel", 1), ("place", 1)]
+    placed = client.calls[-1][1]
+    assert [o.side for o in placed] == ["buy"]
+    assert bid_id not in strategy._active
+    assert sorted(o.side for o in strategy._active.values()) == ["buy", "buy", "sell", "sell"]
+
+
+async def test_a_partly_filled_quote_is_topped_back_up_to_full_size():
+    client, now, strategy = setup()
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    ask_id, ask = next((oid, o) for oid, o in strategy._active.items() if o.side == "sell")
+
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "sell", ask.quantity / 2, ask.price, ask_id))
+    await strategy.on_tick(6)
+    assert actions(client)[-2:] == [("cancel", 1), ("place", 1)]
+    assert [o.quantity for o in client.calls[-1][1]] == [ask.quantity]

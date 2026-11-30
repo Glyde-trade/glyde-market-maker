@@ -4,6 +4,12 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- A quote that fills is replaced on the next tick. With `quote_refresh: changed_levels`, a filled
+  bid or ask still matched its target level and was kept as if it rested, so that side of the book
+  stayed empty until the order aged out or the price moved. A filled or partly filled quote now
+  counts as moved: the remainder is cancelled (a closed order answers `already_closed`) and a
+  full-size quote is placed.
+
 ## [0.7.6]
 
 - After a halt of 30s or less, the guard restarts the bot after 20s of READY even when the stop
