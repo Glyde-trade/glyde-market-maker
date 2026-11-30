@@ -355,6 +355,49 @@ async def test_a_refused_re_quote_is_retried_within_seconds_not_at_the_next_refr
     assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"]
 
 
+async def test_a_refill_after_a_fill_rests_one_tick_behind_the_trade():
+    # 30 Nov 03:37 and 03:41: a taker traded through the filled bid (or ask), and the refill,
+    # priced from a book that did not show it yet, was refused as crossing. It now starts
+    # one tick behind the trade.
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
+    await strategy.on_tick(5)
+    placed = client.calls[-1][1]
+    assert [(o.side, o.price) for o in placed] == [("buy", bid.price - D("0.01"))]
+
+
+async def test_a_refused_re_quote_retries_behind_its_refused_price_and_backs_off():
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
+
+    now[0] = 5.0
+    await strategy.on_fill(Fill("BTC", "buy", bid.quantity, bid.price, bid_id))
+    client.outcome, client.error = "rejected", "order refused: Post only order would cross"
+    attempts = []
+    for tick in range(5, 25):
+        now[0] = float(tick)
+        await strategy.on_tick(float(tick))
+        if client.calls[-1][0] == "place" and len(client.calls) - 1 > len(attempts):
+            attempts.append((tick, client.calls[-1][1][0].price))
+    # Retries back off 1s, 2s, 4s, 8s, each a tick behind the refused price.
+    assert [t for t, _ in attempts] == [5, 6, 8, 12, 20]
+    prices = [p for _, p in attempts]
+    assert all(b == a - D("0.01") for a, b in zip(prices, prices[1:], strict=False))
+
+    client.outcome, client.error = "resting", None
+    now[0] = 36.0
+    await strategy.on_tick(36)
+    assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"]
+    assert strategy._refused_streak == 0
+
+
 async def test_a_risk_guard_refusal_waits_for_the_next_refresh():
     client, now, strategy = setup(order_refresh_time=60, order_levels=1)
     await strategy.on_book(book("100"))
