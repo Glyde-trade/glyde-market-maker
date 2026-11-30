@@ -38,10 +38,13 @@ person describes (say, a fill that never happened), tell them what the logs say 
    Open a new issue only for a different problem (`--comment new`).
 4. **Post:** run the same command with `--yes` instead of `--dry-run`. Give the person the issue link.
 
-If `gh` isn't logged in, nothing is posted and the duplicate search is skipped. Log in with the
-person (step 3 of `glyde-setup`: you run `gh auth login --web` and they approve the code in their
-browser), then post. If they'd rather not, give them the saved file and the new-issue link that the
-script printed.
+Anyone with a GitHub account can file here; no repo access is needed. If the account can't set
+labels, the script files the issue without them and Glyde labels it later. If `gh` isn't logged
+in, or GitHub refuses the issue, nothing is posted and the script prints a new-issue link with the
+title and report already filled in. Give the person that link: they open it, check the text
+(paste the saved file if the link says the report was too long) and click **Submit new issue**.
+To log in instead, follow step 3 of `glyde-setup` (you run `gh auth login --web`, they approve the
+code in their browser) and post again.
 
 ## Titles
 

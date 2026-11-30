@@ -149,3 +149,65 @@ def test_bot_stop_needs_a_bot_folder(tmp_path):
     env = {"GLYDE_API": "http://127.0.0.1:9", "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     assert run("--kind", "bot-stop", "--dry-run", env=env, cwd=tmp_path).returncode == 2
     assert run("--dry-run", "--title", "x", str(tmp_path), env=env).returncode == 2
+
+
+FAKE_GH = """#!/usr/bin/env bash
+echo "$*" >> "$GH_CALLS"
+case "$1 $2" in
+  "auth status") exit "${GH_AUTH_EXIT:-0}" ;;
+  "issue list") exit 0 ;;
+  "issue create")
+    if [[ "$*" == *--label* ]]; then echo "could not add label: permission denied" >&2; exit 1; fi
+    if [[ -n "${GH_REFUSE:-}" ]]; then echo "GraphQL: Resource not accessible" >&2; exit 1; fi
+    echo "https://github.com/Glyde-trade/glyde-market-maker/issues/999" ;;
+esac
+"""
+
+
+def post_as_outsider(tmp_path, **gh_env):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(FAKE_GH)
+    (bin_dir / "gh").chmod(0o755)
+    calls = tmp_path / "gh-calls"
+    env = {"GLYDE_API": "http://127.0.0.1:9", "HOME": str(tmp_path), "GH_CALLS": str(calls)}
+    env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+    result = run(
+        "--kind", "bug", "--area", "deposits", "--title", "Deposit stuck", "--what",
+        "awaiting credit", "--yes", env={**env, **gh_env}, cwd=tmp_path,
+    )  # fmt: skip
+    return result, calls.read_text().splitlines()
+
+
+def test_an_outsider_without_label_access_still_files_the_issue(tmp_path):
+    result, calls = post_as_outsider(tmp_path)
+    assert result.returncode == 0, result.stderr
+    creates = [c for c in calls if c.startswith("issue create")]
+    assert len(creates) == 2
+    assert "--label bug" in creates[0]
+    assert "--label" not in creates[1]
+    assert "issues/999" in result.stdout
+
+
+def prefilled_link(stdout):
+    from urllib.parse import parse_qs, urlparse
+
+    url = next(w for w in stdout.split() if w.startswith("https://github.com/") and "?" in w)
+    assert url.startswith("https://github.com/Glyde-trade/glyde-market-maker/issues/new?")
+    return parse_qs(urlparse(url).query)
+
+
+def test_a_refused_issue_falls_back_to_a_prefilled_browser_link(tmp_path):
+    result, _ = post_as_outsider(tmp_path, GH_REFUSE="1")
+    assert result.returncode == 0, result.stderr
+    assert "nothing was posted" in result.stdout
+    query = prefilled_link(result.stdout)
+    assert query["title"] == ["[bug] deposits: Deposit stuck"]
+    assert "awaiting credit" in query["body"][0]
+
+
+def test_no_gh_login_gets_the_same_prefilled_link(tmp_path):
+    result, calls = post_as_outsider(tmp_path, GH_AUTH_EXIT="1")
+    assert result.returncode == 0, result.stderr
+    assert not [c for c in calls if c.startswith("issue create")]
+    assert "awaiting credit" in prefilled_link(result.stdout)["body"][0]

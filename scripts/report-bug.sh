@@ -12,6 +12,7 @@
 #   --attach FILE      add a redacted log or file (repeatable; last 200 lines)
 #   --dry-run          print the redacted issue and the duplicate search, post nothing
 #   --yes              post without asking (only after the person saw the --dry-run preview)
+#                      (no labels if the account lacks access; a prefilled browser link if gh fails)
 #   --comment N        add the report to existing issue #N instead of opening a new one
 #   --redact           filter stdin to stdout through the redaction and exit
 #
@@ -54,7 +55,7 @@ while [[ $# -gt 0 ]]; do
     --dry-run) dry_run=1; shift ;;
     --yes) yes=1; shift ;;
     --comment) comment="$2"; shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     -*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
     *) dir="$(cd "$1" && pwd)"; shift ;;
   esac
@@ -162,13 +163,35 @@ cat "$body_file"
 echo "======================================================================"
 echo "Saved at: $body_file"
 
+label=bug; [[ "$kind" == question ]] && label=question
+
+# A new-issue link with the title and redacted body filled in, for anyone who can't post with gh.
+# GitHub rejects very long URLs, so a long body is replaced by a note to paste the saved file.
+new_issue_url() {
+  python3 - "$REPO" "$title" "$body_file" "$label" <<'PY'
+import sys, urllib.parse
+repo, title, path, label = sys.argv[1:]
+body = open(path, encoding="utf-8").read()
+base = f"https://github.com/{repo}/issues/new?"
+url = base + urllib.parse.urlencode({"title": title, "labels": label, "body": body})
+if len(url) > 7500:
+    note = "_The report is too long for a link. Paste the saved report file here, replacing this line._"
+    url = base + urllib.parse.urlencode({"title": title, "labels": label, "body": note})
+print(url)
+PY
+}
+browser_fallback() {
+  echo "$1, so nothing was posted. Anyone can file it in a browser instead:"
+  echo "  1. Open this link (title and report are filled in):"
+  echo "     $(new_issue_url)"
+  echo "  2. Check the text, paste the saved file over it if it asks, then click Submit new issue."
+  echo "Saved at: $body_file"
+}
+
 if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
-  echo "GitHub CLI isn't logged in, so nothing was posted."
-  echo "Open https://github.com/$REPO/issues/new , use the title above and paste the file's contents."
+  browser_fallback "GitHub CLI isn't logged in"
   exit 0
 fi
-
-label=bug; [[ "$kind" == question ]] && label=question
 if [[ -z "$comment" ]]; then
   existing="$(gh issue list --repo "$REPO" --state open --search "\"$search_key\" in:title" --limit 5 \
     --json number,title,url --jq '.[] | "#\(.number) \(.title) \(.url)"' 2>/dev/null || true)"
@@ -195,7 +218,18 @@ if [[ "$yes" != 1 ]]; then
   [[ "$ok" =~ ^[yY]$ ]] || { echo "Not posted. Saved at $body_file"; exit 0; }
 fi
 if [[ -n "$comment" ]]; then
-  gh issue comment "$comment" --repo "$REPO" --body-file "$body_file"
-else
-  gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file "$body_file"
+  if ! gh issue comment "$comment" --repo "$REPO" --body-file "$body_file"; then
+    echo "Couldn't comment on #$comment. Paste the saved file as a comment at https://github.com/$REPO/issues/$comment"
+    echo "Saved at: $body_file"
+  fi
+  exit 0
 fi
+# Setting a label needs triage access, which outside reporters don't have. Glyde labels it later.
+if gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file "$body_file" 2>/dev/null; then
+  exit 0
+fi
+echo "Couldn't add the '$label' label (that needs repo access); filing without it."
+if gh issue create --repo "$REPO" --title "$title" --body-file "$body_file"; then
+  exit 0
+fi
+browser_fallback "GitHub refused the issue"
