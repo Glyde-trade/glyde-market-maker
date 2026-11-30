@@ -275,6 +275,20 @@ def quantized_order(
     return OrderRequest(context.symbol, side, quantity, price)  # type: ignore[arg-type]
 
 
+def lifted_to_minimum(
+    context: StrategyContext, side: str, price: Decimal, quantity: Decimal
+) -> Decimal:
+    """quantity, raised to Glyde's minimum notional at price as quantized_order rounds it."""
+    rounding = ROUND_FLOOR if side == "buy" else ROUND_CEILING
+    price = (price / context.price_tick).to_integral_value(rounding=rounding) * context.price_tick
+    if price <= ZERO:
+        return quantity
+    minimum = (context.min_notional / price / context.quantity_step).to_integral_value(
+        rounding=ROUND_CEILING
+    ) * context.quantity_step
+    return max(quantity, minimum)
+
+
 class PureMarketMakingStrategy:
     def __init__(self, context: StrategyContext, config: PureMarketMakingConfig) -> None:
         self.context = context
@@ -343,7 +357,12 @@ class PureMarketMakingStrategy:
                     self.config.minimum_spread,
                 )
                 price = mid * (ONE - distance if side == "buy" else ONE + distance)
-                order = quantized_order(self.context, side, price, amount * ratio)
+                quantity = amount * ratio
+                # Skew shrinks a level Glyde accepts no further than its minimum (30 Nov 20:46:
+                # a short shrank the ask to $9.9 and every placement was refused).
+                if quantity > ZERO and quantized_order(self.context, side, price, amount):
+                    quantity = lifted_to_minimum(self.context, side, price, quantity)
+                order = quantized_order(self.context, side, price, quantity)
                 if order is not None:
                     order = self._behind_fence(order)
                 if order is not None:
@@ -375,11 +394,13 @@ class PureMarketMakingStrategy:
         reach = max(order.price * spread * REFUSED_STEP_MAX_SPREADS, tick)
         if order.side == "buy" and order.price >= fence:
             price = max(fence - tick, order.price - reach)
-            return quantized_order(self.context, order.side, price, order.quantity)
-        if order.side == "sell" and order.price <= fence:
+        elif order.side == "sell" and order.price <= fence:
             price = min(fence + tick, order.price + reach)
-            return quantized_order(self.context, order.side, price, order.quantity)
-        return order
+        else:
+            return order
+        # A lower bid can fall under the minimum its admitted size met at the target.
+        quantity = lifted_to_minimum(self.context, order.side, price, order.quantity)
+        return quantized_order(self.context, order.side, price, quantity)
 
     async def on_book(self, book: Book) -> None:
         if book.symbol != self.context.symbol:

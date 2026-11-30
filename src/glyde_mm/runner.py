@@ -36,6 +36,7 @@ from .live_state import LiveStateClient, StreamFault
 from .market_preflight import require_preflight
 from .metrics import Metrics
 from .models import Book, CancelRequest, OrderRequest, OrderResult, is_bot_order
+from .order_rules import order_rules
 from .paper import PaperExchange
 from .paper_result import PaperResult
 from .preflight import check_live_exposure
@@ -603,7 +604,7 @@ async def _run_session(
             )
             if metadata is None or stop.is_set():
                 return
-            precision = {}
+            precision, minimum_notional = {}, {}
             for symbol in selected:
                 market = next((row for row in metadata["universe"] if row["name"] == symbol), None)
                 if (
@@ -613,6 +614,12 @@ async def _run_session(
                 ):
                     raise ValueError("market size precision is unavailable")
                 precision[symbol] = market["szDecimals"]
+                # Live preflight requires the rules; a paper source may not publish them.
+                minimum_notional[symbol] = (
+                    order_rules(market).minimum_notional
+                    if "glydeOrderRules" in market
+                    else Decimal(0)
+                )
             subscriptions = [{"type": "l2Book", "coin": symbol} for symbol in selected]
             if paper is not None:
                 subscriptions += [{"type": "trades", "coin": symbol} for symbol in selected]
@@ -695,6 +702,7 @@ async def _run_session(
                         symbol,
                         _price_tick(initial, precision[symbol]),
                         Decimal(1).scaleb(-precision[symbol]),
+                        min_notional=minimum_notional[symbol],
                         quote_center=references[symbol].center if symbol in references else None,
                     )
                     strategy = strategy_factory(
@@ -749,6 +757,7 @@ async def _run_session(
                             symbol,
                             _price_tick(book, precision[symbol]),
                             Decimal(1).scaleb(-precision[symbol]),
+                            min_notional=minimum_notional[symbol],
                             quote_center=references[symbol].center
                             if symbol in references
                             else None,
