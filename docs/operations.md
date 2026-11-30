@@ -110,8 +110,8 @@ timeout, missing read or HTTP error as an empty order set.
    with reviewed registration, private permissions, limits and typed confirmation.
 
 `--i-understand` accepts existing selected-symbol exposure at live startup; it does
-not bypass confirmation, freshness, unknown-outcome or risk checks. Docker/systemd
-recipes deliberately avoid automatic restarts; see [VPS operation](vps.md).
+not bypass confirmation, freshness, unknown-outcome or risk checks. The systemd
+unit in `deploy/` deliberately avoids automatic restarts.
 
 ## Read logs without inventing execution proof
 
@@ -128,9 +128,7 @@ local exit still does not close inventory or qualify the next session.
 
 Dashboard is loopback/read-only and uses cached local observations. Choose the new
 run's exact snapshot after restart; do not expose it through a public tunnel.
-Chat alerts are best effort, not a kill switch or cancellation receipt. Execution
-comparison needs a complete [reconciliation capture](reconciliation.md), not these
-diagnostic logs. Check [troubleshooting](troubleshooting.md) for refusal categories.
+Chat alerts are best effort, not a kill switch or cancellation receipt. Check [troubleshooting](#troubleshooting) for refusal categories.
 
 ## Optional local Prometheus metrics
 
@@ -187,17 +185,15 @@ not a healthy zero balance. Metrics never alter raw risk or stream admission.
 ## A bounded first paper run
 
 ```sh
-glyde-mm paper examples/paper-btc.yaml --duration 10m --report btc-paper-result.json
-glyde-mm paper examples/paper-eth.yaml --duration 10m --report eth-paper-result.json
+glyde-mm paper examples/paper.yaml --duration 10m --report paper-result.json
 ```
 
 Duration accepts seconds (`20s` or `20`), minutes (`10m`) or hours (`1h`), up to
 24 hours for paper. The deadline requests orderly stop; it does not skip cleanup.
-Ctrl-C also stops cleanly and labels the result as interrupted. Both examples
-use public book/trade data only: no read credential or signing wallet is needed,
+Ctrl-C also stops cleanly and labels the result as interrupted. The example
+uses public book/trade data only: no read credential or signing wallet is needed,
 and all orders/collateral/fills are simulated. Keep one session active per shared
-config/state identity; run these examples sequentially or use separate owned
-config directories. There is no live trading or automatic funding.
+config/state identity; use separate config directories for parallel runs. There is no live trading or automatic funding.
 
 The report path must be new, with an existing parent directory. It is created
 privately (0600) before startup and never overwrites an existing file or symlink.
@@ -222,3 +218,178 @@ each such episode, not durations.
 Transport/setup failures return nonzero and the result remains failed or
 unobserved. A signal is distinct from completing the requested duration. Disk
 write failure also returns nonzero; do not treat a missing/partial JSON as success.
+
+## Troubleshooting
+
+Start with the terminal's refusal reason and the exact config you ran. Keep the
+config and `.glyde-mm` state directory together. Do not delete risk state or raise
+limits just to make a refusal disappear.
+
+### Before trying live
+
+```sh
+glyde-mm --version
+glyde-mm doctor glyde-mm.yaml
+```
+
+Doctor checks configuration, key environment-variable presence, public metadata
+and a fresh book. It never prints key values. For an explicit live config,
+`glyde-mm doctor live.yaml --private` additionally tests account/open-order reads.
+Neither check proves signing permission or guarantees that a live order will work.
+
+| Symptom | What to check |
+| --- | --- |
+| Missing key or private-read refusal | Set the configured environment variable in the shell or private env file used by this process. Check account and namespace permissions. Never paste keys into YAML or a support issue. |
+| Symbol, precision or size refusal | Check the exact metadata symbol and quantity step. `order_amount` is base units, not USDC. Rounding can produce zero; a cap can also be below a venue minimum. Do not automatically increase caps. |
+| Stale book, reference or account | A stale book pauses that market and resumes on fresh data; it stops the run only after `risk.max_stale_pause_seconds`. A stale account is a stream drop: quotes are pulled and the bot resnapshots and reconnects. A stale reference stops quoting: restore that connection. Receiving an old snapshot again does not make it fresh. Increasing freshness limits does not repair the source. |
+| `stream disconnected (PROJECTION_UNAVAILABLE, retry after Ns)` or `connect N attempt failed (...)` | The server deferred a subscription. The bot retires quotes, waits at least the server's `retryAfter`, resubscribes and reconciles before quoting again; no action is needed unless it repeats for minutes. A refusal without `retryAfter` still stops the run: check the read key and subscription permissions. |
+| Existing orders or position at live startup | Inspect the selected symbols at the venue. Prefer a dedicated account. `--i-understand` accepts existing exposure (the bot never cancels orders it did not place); it does not bypass risk checks or typed confirmation. |
+| No paper fills | Passive orders need qualifying later public trade prints. Paper queue priority is approximate; no fills can be a valid result. |
+| Grid or adaptive strategy stays quiet | A grid retires quotes outside its band; adaptive strategies need source-time warmup. Inspect configured bands and the terminal's risk reason before changing anything. |
+| Paper ping-pong refuses live or replay | Ping-pong currently needs identified streaming paper fills. Live and book-only replay deliberately refuse it. See [strategy capabilities](strategies.md). |
+| Chat alerts are absent | Alerts are optional and best effort, with bounded retries. Check the configured env-variable name privately. Local reports and authoritative venue state remain necessary; a missing alert is not proof of safety. |
+
+### Unknown order or cancellation outcome
+
+Stop issuing new orders. A timeout can mean the venue accepted the original action
+but its response was lost. Preserve the original order/client IDs and persisted
+execution intent, then check those exact identities at the venue. Do not resend
+with a new ID, clear the state file or treat an empty/incomplete read as proof that
+nothing happened.
+
+To request local shutdown and cancellation for the configured symbols:
+
+```sh
+glyde-mm stop path/to/live.yaml
+```
+
+Use the same config location and state directory as the runner. Stop coordinates
+an updated local runner and verifies cancellation, but it can fail if reads or
+receipts are unavailable. It cancels only the bot's own tagged orders, never manual
+orders on those symbols. It never
+closes positions; inspect remaining exposure separately at the venue.
+
+### Read the right report
+
+```sh
+glyde-mm report path/to/.glyde-mm/logs
+```
+
+The diagnostic report identifies the build, run outcome and retained counters.
+`incomplete` means a retained end record is missing; it does not establish whether
+orders remain. `history_truncated` means rotation removed earlier history. Neither
+is a clean-exit claim. A dashboard is a local snapshot, not current venue proof.
+Wizard sessions keep their logs and final report in their printed session path.
+
+For an offline execution comparison, use:
+
+```sh
+glyde-mm reconcile --session-file /private/path/session.jsonl
+```
+
+This requires a complete execution capture with original acknowledged orders,
+public tape and private fills. Ordinary diagnostic logs are insufficient. Missing
+fees are unavailable, not zero; paper-only fills are model discrepancies, not proof
+of missed venue fills.
+
+### When to stop and ask for help
+
+Stop after an unknown outcome, daily-loss breach, repeated stale/private-read
+refusal, failed cleanup or unexplained live exposure. Verify the venue before
+restarting. Daily-loss controls do not flatten inventory or guarantee a maximum
+loss. Keep the original state directory, version/commit, config with sensitive
+fields removed, refusal text and relevant report status.
+
+Never publish private keys, read keys, webhook URLs, env files, signatures or
+authentication headers. Review logs and redact account/order identifiers before
+sharing. For more context, see the [risk-limit FAQ](#risk-limit-faq).
+
+## Risk-limit FAQ
+
+These are software guardrails, not a guaranteed maximum loss or a substitute for venue margin rules.
+All strategies use the same risk boundary in paper and live mode.
+
+### Is order amount a USDC amount?
+
+No. `strategy_config.order_amount` is in base units. For example, `0.0002 BTC` at about
+60,000 USDC/BTC is about 12 USDC of notional, above the 10 USDC venue minimum. The runtime uses a conservative current price
+reference for its per-order check, so the wizard's earlier reference price is not lasting authority.
+Prices, precision and minimum order requirements still have to fit your config.
+
+### Why does `max_position` refuse a new quote when my position is small?
+
+The bound includes outstanding and pending orders, not just filled inventory. It checks the
+possible long and short positions if each side fills. More levels consume more of that budget;
+inventory skew may also change sizes. Cancelling a quote does not release its reservation until
+its outcome is established. Reduce configured size or levels while respecting the venue minimum.
+
+### Does `max_order_notional` cap every order or the whole account?
+
+Each order. It is not an account-wide exposure cap. The position limit separately bounds directional
+base exposure including outstanding orders. Neither setting configures leverage or liquidation
+protection at the venue. A refusal does not authorize automatically increasing either cap.
+
+### Is `max_daily_loss` realized trading PnL?
+
+It measures the fall in account equity from the first accepted account observation of the UTC day.
+Unrealized changes and transfers can affect it. Once breached, quoting stops and cancellation is
+attempted. Existing positions are not automatically flattened; slippage, fees and connectivity can
+produce losses beyond the configured number.
+
+The baseline and loss latch persist across restarts in `.glyde-mm`. An account observation on a new
+UTC day establishes a new daily baseline; it does not restart a stopped process. An unresolved
+execution intent remains blocked across restart and day rollover. Deleting state is not a repair.
+
+### Why are there no quotes despite a healthy public connection?
+
+Check the terminal's risk reason, public market precision, current price and available account
+permissions. Sizes may round to zero, breach a cap or miss a venue minimum. A grid retires quotes
+outside its configured band. Avellaneda and inventory-skewed pricing need consecutive source-time
+samples with nonzero movement; gaps restart warmup. A current public book does not establish that
+private reads or live trading are available.
+
+### Can I increase freshness timeouts to make an outage disappear?
+
+`stale_book_seconds` and `account_age_seconds` bound the observations used to admit orders. Stale
+source timestamps, repeated old books and unavailable private reads are not fresh authority.
+Restore the feed or account access instead of treating larger timeouts as proof of safety.
+A stale book pauses that market rather than ending the run: its quotes are cancelled, nothing new is
+placed, and a fresh book reconciles open orders before quoting resumes. `max_stale_pause_seconds`
+(default 300) bounds a pause; longer staleness ends the run with the `stale_book`/`stale_book_source`
+risk stop. A stale account is not paused; it stops the run.
+
+### What should I do after an unknown order or cancel outcome?
+
+Stop and reconcile the original order/client IDs against authoritative venue state. The bot persists
+the original execution intent and refuses new risk; it does not replace an ambiguous order with a
+new ID or nonce. A report helps identify the run and exit category but is not execution proof.
+Keep the state directory and resolve the original outcome before attempting further trading.
+A live restart clears a `cancel_outcome_unknown` latch by itself when the venue's open orders omit,
+and its order history shows a terminal status for, every listed original; without that proof the
+latch stays and the run stops.
+
+### Why does live startup refuse my existing orders or position?
+
+The retail CLI requires explicit typed-symbol confirmation, then reads account/open-order state
+before managed cleanup exists. An occupied selected symbol is refused without placing or cancelling
+orders. `--i-understand` accepts that startup exposure after review; it does not waive confirmation,
+position/notional/loss caps, freshness or unresolved-intent checks. Other symbols do not trigger this
+startup refusal. Accepted orders are never cancelled by the bot but still count toward its
+caps. This snapshot is not a lock against another process; a dedicated account is recommended.
+
+### Does Ctrl-C guarantee there are no live orders?
+
+It requests cancellation and cleanup. Successful cleanup depends on transport and authoritative
+receipts; verify venue state after any failure. Known order IDs are cancelled before discovery,
+but a read or cancel failure still prevents a clean-success claim. Cleanup cancels only orders
+whose client order id carries the bot's `0x676d6d31` ("gmm1") tag, plus ones it recorded itself;
+orders placed outside this bot stay open. A dedicated account is still recommended.
+
+### Does doctor or paper mode prove live trading will work?
+
+No. Ordinary doctor checks config, key presence, public metadata and a fresh public book. Explicit
+`doctor live.yaml --private` also checks account/open-order read permissions; it still does
+not sign or establish trading authority. Paper simulates
+fills and account state locally; it omits fees, funding, liquidation and real queue priority. Live
+requires supported One API capabilities and correct owner, namespace and key permissions. The bot
+never falls back to another venue when those are unavailable.

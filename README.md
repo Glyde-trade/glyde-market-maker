@@ -61,10 +61,7 @@ to start your bot or find out why it stopped.
 ## More
 
 - [Founder guide](docs/founders.md): accounts, presets, start/stop, reading what the bot says
-- [Troubleshooting](docs/troubleshooting.md) and [risk limits](docs/risk-limits.md)
-- [Strategy and config reference](docs/strategies.md), [operations](docs/operations.md),
-  [full reference](docs/reference.md) (paper mode, multi-market, alerts, releases, internals)
-- [One API developer quickstart](docs/one-api-quickstart.md) for writing your own client
+- [Strategy and config reference](docs/strategies.md) and [operations, troubleshooting and risk limits](docs/operations.md)
 - [Contributing](CONTRIBUTING.md) and [changelog](CHANGELOG.md)
 
 ## If something goes wrong
@@ -95,31 +92,6 @@ can start quoting again and still requires its live confirmation and usual risk 
 For diagnostic logs, use `glyde-mm report path/to/.glyde-mm/logs`.
 
 
-## Docker
-
-Build locally from a reviewed checkout for now: v0.6.0 images were published to
-GHCR, but anonymous pulls are unavailable until the organization owner makes the
-package public. Credentials are supplied at runtime, never during the build:
-
-```sh
-docker build -t glyde-mm .
-docker run --rm -it --init \
-  --mount type=bind,source="$PWD/glyde-mm.yaml",target=/work/glyde-mm.yaml,readonly \
-  --mount type=volume,source=glyde-mm-state,target=/work/.glyde-mm \
-  glyde-mm paper /work/glyde-mm.yaml
-```
-
-The container runs as a non-root user. For live mode, mount the reviewed live YAML and pass existing
-environment variables by **name** with `--env GLYDE_API_PRIVATE_KEY --env GLYDE_READ_API_KEY`;
-use `run /work/live-small.yaml`. Do not copy credentials into the image.
-The GHCR workflow builds amd64/arm64 images on default-branch `master` pushes and is
-called by the matching-version tag release. Tags are `master` or `v<version>`, plus
-`sha-<full SHA>`. Publication requires the real 20-second paper CLI/container smoke with a
-loopback fake One API, non-root UID and public-only requests. PR checks run on GitHub-hosted
-Ubuntu runners: offline tests (Python 3.11–3.13), strict mypy, Ruff check/format, packaging and
-container smoke. Publishing uses only the job-scoped `GITHUB_TOKEN` for registry login;
-credentials are never build arguments. Package visibility remains owner-managed. These checks
-do not qualify live exchange credentials.
 
 ## Development
 

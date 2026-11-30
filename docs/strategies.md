@@ -14,8 +14,7 @@ current price, venue minimum and risk caps before changing to live mode.
 | `grid` | Fixed levels within your chosen price band | Explore a configured range | Quotes retire outside the band; the band does not track the market |
 
 Conservative, Balanced and Active are editable paper **presets**, not additional strategies or
-profit/risk guarantees. Start with the [first-run tutorial](first-market-maker.md) and keep the
-[risk limits](risk-limits.md) explicit. See the [inventory-skewed example](../examples/inventory-skewed-paper.yaml).
+profit/risk guarantees. Keep the [risk limits](operations.md#risk-limit-faq) explicit. See the [inventory-skewed example](../examples/inventory-skewed-paper.yaml).
 
 ### Pure market making — [paper.yaml](../examples/paper.yaml)
 
@@ -172,7 +171,6 @@ trade-arrival intensity or infer optimal `liquidity_kappa` from an incomplete ta
 Combined mode currently runs only in streaming paper; live and book-only replay
 refuse it before credentials or orders. Inventory, rounding, post-only placement,
 confirmed cancellation and shared risk admission remain the existing lifecycle.
-See [the paper config](../examples/avellaneda-trades-paper.yaml).
 
 `liquidity_kappa` is an explicit positive inverse-price calibration; this first
 implementation does not claim to estimate trade-arrival intensity or optimal
@@ -185,10 +183,8 @@ The normalized formula is rewritten from Hummingbot's
 `avellaneda_market_making` at revision
 `9af100d6822da7d2d0291a906c730ef172284ee2`, Apache-2.0. See `NOTICE`.
 
-## Compare against a recorded market
-
-[Record and replay public books](replay.md) to compare these strategies over the
-same captured window, using simulated funds and the same risk limits.
+Record and replay public books with `glyde-mm record` / `glyde-mm replay` to compare
+strategies over one captured window.
 
 ## PMM ping-pong and scaled levels
 
@@ -228,10 +224,7 @@ or amounts never increases the caps.
 
 PMM's Conservative/Balanced/Active presets now expose `ping_pong_enabled: false`
 and null bands explicitly, retaining their prior sizing and live eligibility.
-Python callers may request `strategy_preset(..., ping_pong_enabled=True)`;
-`examples/ping-pong-paper.yaml` shows the editable paper-only combination. Update
-its fixed bands and size reference for your market instead of copying them into
-live settings.
+Python callers may request `strategy_preset(..., ping_pong_enabled=True)`.
 
 ## Complete YAML key reference
 
@@ -253,7 +246,7 @@ uses percentage points (`0.1 = 0.1%`). Defaults are not reviewed trading sizes.
 | `private_key_env` | `GLYDE_API_PRIVATE_KEY` | Trading-key environment variable name, never its value. |
 | `read_api_key_env` | `GLYDE_READ_API_KEY` | Optional private-read override variable name, never its value; when unset, reads are minted from the trading key. |
 | `paper_balance` | `10000` | Positive simulated starting equity, in USDC. |
-| `strategy` | `pure_market_making` | A chooser key above, or a trusted [plugin](plugins.md). |
+| `strategy` | `pure_market_making` | A chooser key above, or a trusted plugin (see `examples/plugin-paper.yaml`). |
 | `strategy_config` | empty | The selected strategy's keys below. |
 | `risk` | defaults below | Shared admission limits; never raised by strategy settings. |
 | `metrics_enabled` | false | Enable read-only Prometheus observations on loopback; no exchange polling. |
@@ -375,7 +368,7 @@ automatically to make an example start.
 | --- | --- | --- |
 | PMM | [paper.yaml](../examples/paper.yaml) | One bid/ask around the current midpoint. |
 | Inventory skew | [inventory-skewed-paper.yaml](../examples/inventory-skewed-paper.yaml) | Avellaneda prices with reduced inventory-increasing size after warmup. |
-| Avellaneda–Stoikov | [avellaneda-paper.yaml](../examples/avellaneda-paper.yaml) | Volatility/inventory adaptive pricing; [combined trade input](../examples/avellaneda-trades-paper.yaml) is an optional stricter experiment. |
+| Avellaneda–Stoikov | [avellaneda-paper.yaml](../examples/avellaneda-paper.yaml) | Volatility/inventory adaptive pricing. |
 | Grid/levels | [grid-paper.yaml](../examples/grid-paper.yaml) | Set a reviewed band around the current book; every level shares the caps. |
 
 ```sh

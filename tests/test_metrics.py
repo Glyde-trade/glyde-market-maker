@@ -1,10 +1,8 @@
 """Offline metrics semantics and a loopback-only, read-only scrape lifecycle."""
 
 import asyncio
-import json
 import time
 from decimal import Decimal as D
-from pathlib import Path
 
 import httpx
 import pytest
@@ -241,19 +239,6 @@ async def test_enabled_runner_owns_endpoint_and_records_actual_paper_fills(monke
         emitter.cancel()
         await asyncio.gather(emitter, return_exceptions=True)
         await http.aclose()
-
-
-def test_grafana_sample_queries_only_fixed_metric_names():
-    dashboard = json.loads(
-        (Path(__file__).parents[1] / "docs/grafana-market-maker.json").read_text()
-    )
-    assert len(dashboard["panels"]) >= 6
-    assert all(
-        target["expr"].startswith("glyde_mm_")
-        for panel in dashboard["panels"]
-        for target in panel["targets"]
-    )
-    assert "0x" not in json.dumps(dashboard)
 
 
 async def test_immediate_paper_fill_counter_is_idempotent_before_next_frame():
