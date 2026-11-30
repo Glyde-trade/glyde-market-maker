@@ -18,22 +18,22 @@ from test_risk import FakeClient, guard
 from glyde_mm import client as client_module
 from glyde_mm.client import EntryBucket, OneApiClient, RateLimited
 from glyde_mm.config import Config
-from glyde_mm.models import CancelRequest, Fill, OrderRequest, bot_client_order_id
+from glyde_mm.models import Account, CancelRequest, Fill, OrderRequest, bot_client_order_id
 from glyde_mm.risk import RiskManagedClient
 from glyde_mm.strategies import PureMarketMakingConfig, PureMarketMakingStrategy, StrategyContext
 
 
 def setup(**options):
+    options.setdefault("order_levels", 2)
+    options.setdefault("order_refresh_tolerance_pct", D("0.5"))
     client, now = Client(), [0.0]
     context = StrategyContext(client, "BTC", D("0.01"), D("0.001"), clock=lambda: now[0])
     config = PureMarketMakingConfig(
         order_amount=D("1"),
         bid_spread=D("0.01"),
         ask_spread=D("0.01"),
-        order_levels=2,
         order_level_spread=D("0.01"),
         quote_refresh="changed_levels",
-        order_refresh_tolerance_pct=D("0.5"),
         **options,
     )
     return client, now, PureMarketMakingStrategy(context, config)
@@ -70,23 +70,26 @@ async def test_action_cap_defers_a_refresh_until_the_minute_budget_frees():
     now[0] = 31.0
     await strategy.on_book(book("102", timestamp=2))
     await strategy.on_tick(31)
-    # Two entries left this minute: cancel two moved quotes, place nothing yet.
-    assert actions(client) == [("place", 4), ("cancel", 2)]
+    # Two entries left this minute: the ask now inside the spread must go and is replaced at
+    # once; the quotes that are only re-priced keep resting until the whole re-price fits.
+    assert actions(client) == [("place", 4), ("cancel", 1), ("place", 1)]
+    assert sorted(o.side for o in strategy._active.values()) == ["buy", "buy", "sell", "sell"]
     assert not strategy.blocked
 
-    now[0] = 45.0
-    await strategy.on_tick(45)  # Still throttled: no request at all.
-    assert len(client.calls) == 2
-
-    now[0] = 61.0
-    await strategy.on_tick(61)
-    # The t=31 cancels still count: cancel the last two, place the two inner levels.
-    assert actions(client)[2:] == [("cancel", 2), ("place", 2)]
-    assert [order.price for order in strategy._active.values()] == [D("100.98"), D("103.02")]
+    for t in (45.0, 61.0):
+        now[0] = t
+        await strategy.on_tick(t)  # Three to re-price, six entries needed: still waiting.
+        assert len(client.calls) == 3
 
     now[0] = 92.0
     await strategy.on_tick(92)
-    assert actions(client)[4:] == [("place", 2)] and len(strategy._active) == 4
+    assert actions(client)[3:] == [("cancel", 3), ("place", 3)]
+    assert sorted(o.price for o in strategy._active.values()) == [
+        D("99.96"),
+        D("100.98"),
+        D("103.02"),
+        D("104.04"),
+    ]
 
 
 async def test_rate_limit_refusal_backs_off_and_keeps_resting_quotes():
@@ -318,12 +321,12 @@ async def test_a_filled_quote_is_replaced_on_the_next_tick_not_the_next_refresh(
     bid_id, bid = next((oid, o) for oid, o in strategy._active.items() if o.side == "buy")
 
     now[0] = 5.0
-    client.cancel_outcome = "already_closed"
     await strategy.on_fill(
         Fill("BTC", "buy", bid.quantity, bid.price, bid_id, client_order_id=bid.client_order_id)
     )
     await strategy.on_tick(6)
-    assert actions(client) == [("place", 4), ("cancel", 1), ("place", 1)]
+    # A fully filled order rests no longer: no cancel is spent on it, only the re-quote.
+    assert actions(client) == [("place", 4), ("place", 1)]
     placed = client.calls[-1][1]
     assert [o.side for o in placed] == ["buy"]
     assert bid_id not in strategy._active
@@ -341,3 +344,31 @@ async def test_a_partly_filled_quote_is_topped_back_up_to_full_size():
     await strategy.on_tick(6)
     assert actions(client)[-2:] == [("cancel", 1), ("place", 1)]
     assert [o.quantity for o in client.calls[-1][1]] == [ask.quantity]
+
+
+async def test_repeated_fills_keep_both_sides_quoted_under_the_action_cap():
+    # 30 Nov 02:1x on 0.7.7: inventory skew moved both quotes after every fill, so each fill
+    # cost four entries; by the third fill the 10/min cap was spent and the filled side waited
+    # ~61s. A closed order costs no cancel, and an empty side is placed before any re-price.
+    client, now, strategy = setup(
+        order_levels=1,
+        max_quote_actions_per_minute=10,
+        inventory_skew_enabled=True,
+        order_refresh_tolerance_pct=D("0.02"),
+    )
+    await strategy.on_book(book("100"))
+    await strategy.on_tick(0)
+    for step in range(1, 5):  # Four fills in four seconds; prod saw bursts of two or three.
+        now[0] = float(step)
+        side = "buy" if step % 2 else "sell"
+        oid, order = next((o, q) for o, q in strategy._active.items() if q.side == side)
+        delta = order.quantity if side == "buy" else -order.quantity
+        held = client.current.positions.get("BTC", D(0))
+        client.current = Account(D(10000), {"BTC": held + delta})
+        await strategy.on_fill(
+            Fill("BTC", side, order.quantity, order.price, oid, trade_id=f"t{step}")
+        )
+        await strategy.on_tick(now[0])
+        assert oid not in strategy._active, step
+        assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"], step
+    assert sum(len(rows) for _, rows in client.calls) <= 10
