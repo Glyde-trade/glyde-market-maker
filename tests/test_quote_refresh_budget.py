@@ -486,3 +486,31 @@ async def test_a_steady_stream_of_fills_is_re_quoted_without_waiting_for_the_min
         await strategy.on_tick(now[0])
         assert oid not in strategy._active, step
         assert sorted(o.side for o in strategy._active.values()) == ["buy", "sell"], step
+
+
+async def test_replace_all_under_the_action_cap_never_empties_the_ladder():
+    # 30 Nov: tight-ladder (12 levels, cap 20) cancelled all 20 quotes at its refresh and had
+    # no budget left to re-place them, so the book stayed empty until the minute freed.
+    client, now = Client(), [0.0]
+    context = StrategyContext(client, "BTC", D("0.01"), D("0.001"), clock=lambda: now[0])
+    config = PureMarketMakingConfig(
+        order_amount=D("1"),
+        bid_spread=D("0.01"),
+        ask_spread=D("0.01"),
+        order_level_spread=D("0.001"),
+        order_levels=12,
+        order_refresh_time=90,
+        max_quote_actions_per_minute=20,
+    )
+    strategy = PureMarketMakingStrategy(context, config)
+    await strategy.on_book(book("100"))
+    for t in range(0, 300, 5):
+        now[0] = float(t)
+        if t == 90:
+            await strategy.on_book(book("101", timestamp=2))  # Every level now off its target.
+        await strategy.on_tick(float(t))
+        assert strategy._active, f"no quotes rest at {t}s"
+    # Re-prices go a few pairs per refresh inside the cap; the ladder stays full meanwhile.
+    bids = [o.price for o in strategy._active.values() if o.side == "buy"]
+    assert len(strategy._active) == 24
+    assert sum(price > D("99.5") for price in bids) >= 4
