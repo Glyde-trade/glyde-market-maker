@@ -60,8 +60,11 @@ class StrategyContext:
 
 RATE_BACKOFF_SECONDS = 30.0
 # A post-only quote refused just after a fill (the book still moving) retries this soon,
-# doubling while refusals repeat, up to order_refresh_time.
+# doubling while refusals repeat, up to 4s: a fast market can refuse several in a row.
 REFUSED_RETRY_SECONDS = 1.0
+REFUSED_RETRY_MAX_SECONDS = 4.0
+# Each refused retry steps back a quote spread, doubling up to this many spreads.
+REFUSED_STEP_MAX_SPREADS = 8
 
 
 @dataclass(frozen=True)
@@ -757,7 +760,10 @@ class PureMarketMakingStrategy:
                         self.config.bid_spread if order.side == "buy" else self.config.ask_spread
                     )
                     step = max(
-                        order.price * spread * 2**self._refused_streak, self.context.price_tick
+                        order.price
+                        * spread
+                        * min(2**self._refused_streak, REFUSED_STEP_MAX_SPREADS),
+                        self.context.price_tick,
                     )
                     self._fence(
                         order.side,
@@ -774,6 +780,7 @@ class PureMarketMakingStrategy:
             self._refused_streak += 1
             delay = min(
                 REFUSED_RETRY_SECONDS * 2 ** (self._refused_streak - 1),
+                REFUSED_RETRY_MAX_SECONDS,
                 self.config.order_refresh_time,
             )
             self._throttled_until = max(self._throttled_until, self.context.clock() + delay)
