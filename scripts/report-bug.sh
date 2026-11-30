@@ -126,7 +126,9 @@ if [[ -z "$what" && "$dry_run" == 0 && "$yes" == 0 && -t 0 ]]; then
 fi
 
 fence() { echo "<details><summary>$1</summary>"; echo; echo '```'"${3:-}"; printf '%s\n' "$2"; echo '```'; echo "</details>"; }
-body_file="$(mktemp "${TMPDIR:-/tmp}/glyde-issue.XXXXXX")"
+# Drafts live next to the bots, where a non-developer can find them again.
+mkdir -p "$HOME/glyde-mm/reports"
+body_file="$(mktemp "$HOME/glyde-mm/reports/issue-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
 {
   echo "| | |"; echo "|---|---|"
   echo "| Kind | $kind |"

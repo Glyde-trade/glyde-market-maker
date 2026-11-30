@@ -100,7 +100,7 @@ def test_bot_stop_dry_run_is_redacted_and_titled(bot_dir, tmp_path):
 
 
 def test_bug_needs_a_title_and_redacts_attachments(tmp_path):
-    env = {"GLYDE_API": "http://127.0.0.1:9", "PATH": "/usr/bin:/bin"}
+    env = {"GLYDE_API": "http://127.0.0.1:9", "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     assert run("--kind", "bug", "--dry-run", env=env, cwd=tmp_path).returncode == 2
     log = tmp_path / "console.log"
     log.write_text(LEAKY)
@@ -111,6 +111,8 @@ def test_bug_needs_a_title_and_redacts_attachments(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "Title: [bug] tp-sl: TP not attached" in result.stdout
     assert_clean(result.stdout)
+    saved = Path(result.stdout.split("Saved at: ", 1)[1].split()[0])
+    assert saved.parent == tmp_path / "glyde-mm/reports"
 
 
 @pytest.fixture
@@ -144,6 +146,6 @@ def test_a_run_that_ended_normally_is_not_a_bot_stop(clean_paper_dir, tmp_path):
 
 
 def test_bot_stop_needs_a_bot_folder(tmp_path):
-    env = {"GLYDE_API": "http://127.0.0.1:9", "PATH": "/usr/bin:/bin"}
+    env = {"GLYDE_API": "http://127.0.0.1:9", "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     assert run("--kind", "bot-stop", "--dry-run", env=env, cwd=tmp_path).returncode == 2
     assert run("--dry-run", "--title", "x", str(tmp_path), env=env).returncode == 2
