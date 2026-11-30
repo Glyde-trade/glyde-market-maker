@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.7]
+
 - A quote that fills is replaced on the next tick. With `quote_refresh: changed_levels`, a filled
   bid or ask still matched its target level and was kept as if it rested, so that side of the book
   stayed empty until the order aged out or the price moved. A filled or partly filled quote now
