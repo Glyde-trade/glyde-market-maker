@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.13]
+
+- Same strategy as 0.7.12; the v0.7.12 release run failed on a workflow error and published
+  nothing, fixed in #158.
+
 ## [0.7.12]
 
 - A refused re-quote retries a quote spread behind its refused price, doubling per refusal,
