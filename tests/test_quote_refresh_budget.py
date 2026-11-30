@@ -371,7 +371,7 @@ async def test_a_refill_after_a_fill_rests_one_tick_behind_the_trade():
     assert [(o.side, o.price) for o in placed] == [("buy", bid.price - D("0.01"))]
 
 
-async def test_a_refused_re_quote_retries_behind_its_refused_price_and_backs_off():
+async def test_a_refused_re_quote_steps_back_a_widening_spread_and_backs_off():
     client, now, strategy = setup(order_refresh_time=60, order_levels=1)
     await strategy.on_book(book("100"))
     await strategy.on_tick(0)
@@ -386,10 +386,14 @@ async def test_a_refused_re_quote_retries_behind_its_refused_price_and_backs_off
         await strategy.on_tick(float(tick))
         if client.calls[-1][0] == "place" and len(client.calls) - 1 > len(attempts):
             attempts.append((tick, client.calls[-1][1][0].price))
-    # Retries back off 1s, 2s, 4s, 8s, each a tick behind the refused price.
+    # Retries back off 1s, 2s, 4s, 8s. 30 Nov 04:27: the venue's book ran several dollars
+    # ahead and one-tick steps were refused until the action cap ran out, so each retry
+    # steps back a quote spread (1%), doubling.
     assert [t for t, _ in attempts] == [5, 6, 8, 12, 20]
     prices = [p for _, p in attempts]
-    assert all(b == a - D("0.01") for a, b in zip(prices, prices[1:], strict=False))
+    steps = [a - b for a, b in zip(prices, prices[1:], strict=False)]
+    assert steps[0] >= prices[0] * D("0.01")
+    assert all(b > a for a, b in zip(steps, steps[1:], strict=False))
 
     client.outcome, client.error = "resting", None
     now[0] = 36.0
