@@ -436,13 +436,19 @@ class RiskGuard:
             not isinstance(v, Decimal) or not v.is_finite() for v in account.positions.values()
         ):
             raise RiskViolation("invalid_account")
-        self.account_state = account
+        previous, self.account_state = self.account_state, account
         day = datetime.fromtimestamp(self.wall_clock(), UTC).date().isoformat()
         if self._day != day:
             self._day, self._equity_start = day, account.equity
             if self.halted == "daily_loss":
                 self.halted = None
             self._persist()
+        elif self._equity_start is not None and previous is not None:
+            moved = _cash_moved_without_trading(previous, account)
+            if moved is not None and abs(moved) >= TRANSFER_MIN_USD:
+                # A deposit, withdrawal or transfer is not trading P&L: move the baseline with it.
+                self._equity_start += moved
+                self._persist()
         if (
             self._equity_start is not None
             and self._equity_start - account.equity >= self.limits.max_daily_loss
@@ -606,6 +612,23 @@ class RiskGuard:
             raise RiskViolation("duplicate_or_missing_order_id")
         self.validate_order(order.symbol, order.side, order.quantity, order.price)
         self.pending[order.client_order_id] = order
+
+
+# Cash moves smaller than this with no fill (hourly funding, rounding) stay in the day's P&L.
+TRANSFER_MIN_USD = Decimal("0.01")
+
+
+def _cash_moved_without_trading(previous: Account, account: Account) -> Decimal | None:
+    """Cash change between two account cuts in which no position changed, i.e. no fill.
+
+    30 Nov 14:45: 30 USDC sent out of the shared test account counted as a 30 USD daily loss.
+    """
+    if previous.unrealized_pnl is None or account.unrealized_pnl is None:
+        return None
+    held = {symbol: size for symbol, size in account.positions.items() if size}
+    if held != {symbol: size for symbol, size in previous.positions.items() if size}:
+        return None
+    return (account.equity - account.unrealized_pnl) - (previous.equity - previous.unrealized_pnl)
 
 
 class RiskManagedClient:
