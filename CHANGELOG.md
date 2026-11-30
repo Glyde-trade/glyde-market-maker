@@ -4,6 +4,8 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.9]
+
 - Under `max_quote_actions_per_minute`, re-prices use only the upper half of the cap; the rest
   refills levels that fills empty. On 0.7.8 in prod, fills every 10-60s each also re-priced the
   other side, spent the cap, and left the next fill's side empty ~61s. Re-prices now go one
