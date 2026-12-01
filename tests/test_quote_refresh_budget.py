@@ -644,3 +644,41 @@ def test_a_side_skewed_under_the_venue_minimum_quotes_the_minimum():
     # A side the skew empties stays empty.
     emptied = Account(D("60"), {"BTC": D("-1")})
     assert [q.side for q in strategy.quotes(book("58370"), emptied)] == ["buy"]
+
+
+async def test_a_trading_disabled_code_retries_shortly_at_the_same_price():
+    # GLYDE-324 (live 1 Dec 09:43): TRADING_DISABLED* means "pause, retry shortly".
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    client.code = "TRADING_DISABLED_FUNDING"
+    refusal = "order refused: Trading is paused for this account while hourly funding settles"
+    attempts = await refused_attempts(client, now, strategy, range(5, 22), refusal)
+    assert [t for t, _ in attempts] == [5, 6, 8, 12, 16, 20]
+    assert len({price for _, price in attempts}) == 1
+
+
+async def test_a_min_notional_code_keeps_the_long_backoff():
+    client, now, strategy = setup(order_refresh_time=20, order_levels=1)
+    client.code = "MIN_NOTIONAL"
+    refusal = "order refused: Order must have minimum value of $10."
+    attempts = await refused_attempts(client, now, strategy, range(5, 60), refusal)
+    assert [t for t, _ in attempts] == [5, 6, 8, 12, 20, 36, 56]
+
+
+@pytest.mark.parametrize(
+    ("code", "paused"),
+    [
+        ("TRADING_DISABLED", True),
+        ("TRADING_DISABLED_RESTART", True),
+        ("TRADING_HALTED", True),
+        ("ENGINE_NOT_READY", True),
+        ("MIN_NOTIONAL", False),
+        (None, False),
+    ],
+)
+def test_a_whole_action_refusal_code_names_an_engine_pause(code, paused):
+    from glyde_mm.client import ActionRefused, EngineUnavailable
+
+    result = {"status": "err", "response": "Order refused", "code": code}
+    with pytest.raises(ActionRefused) as refused:
+        OneApiClient._statuses(result, 1)
+    assert isinstance(refused.value, EngineUnavailable) is paused

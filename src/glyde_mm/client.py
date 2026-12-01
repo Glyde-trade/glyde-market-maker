@@ -142,8 +142,14 @@ ENGINE_UNAVAILABLE_REASONS = frozenset(
         "PROJECTION_UNAVAILABLE",
         "MATCHING_PAUSED",
         "NATIVE_READ_UNAVAILABLE",
+        "TRADING_HALTED",
     }
 )
+# GLYDE-324 refusal codes for a transient engine state: retry shortly, at the same price.
+TRANSIENT_REFUSALS = frozenset(
+    {"MARKET_DATA_UNAVAILABLE", "POOL_REFRESHING", "ADMISSION_BUSY", "ENGINE_NOT_READY"}
+)
+_TRADING_DISABLED = "TRADING_DISABLED"
 _ENGINE_UNAVAILABLE_TEXT = "trading is unavailable"
 _RATE_LIMITED_TEXT = re.compile(r"rate.?limit|too many requests|budget", re.IGNORECASE)
 RATE_LIMIT_RETRY_MAX_SECONDS = 300.0
@@ -161,13 +167,29 @@ def reason_code(value: object) -> str | None:
     return value if isinstance(value, str) and _REASON_CODE.fullmatch(value) else None
 
 
+def engine_paused_code(code: str | None) -> bool:
+    """A refusal code meaning Glyde's engine is paused or unavailable for now."""
+    return code is not None and (
+        code in ENGINE_UNAVAILABLE_REASONS or code.startswith(_TRADING_DISABLED)
+    )
+
+
+def retry_shortly(code: str | None) -> bool:
+    """A per-order refusal code that clears by itself in seconds (GLYDE-324's table)."""
+    if code is None:
+        return False
+    if code.startswith(_TRADING_DISABLED):
+        return code not in {"TRADING_DISABLED_OPERATOR", "TRADING_DISABLED_LIQUIDATION"}
+    return code in TRANSIENT_REFUSALS
+
+
 def engine_unavailable(error: BaseException | None) -> bool:
     """A refusal Glyde sends while its engine is halted or not ready; never a plain drop."""
     if isinstance(error, EngineUnavailable):
         return True
     if isinstance(error, SubscriptionDeferred):
-        return error.reason_code in ENGINE_UNAVAILABLE_REASONS
-    return isinstance(error, OneApiHTTPError) and error.reason_code in ENGINE_UNAVAILABLE_REASONS
+        return engine_paused_code(error.reason_code)
+    return isinstance(error, OneApiHTTPError) and engine_paused_code(error.reason_code)
 
 
 def subscription_refusal(frame: dict[str, Any]) -> OneApiError:
@@ -719,7 +741,9 @@ class OneApiClient:
     def _statuses(result: dict[str, Any], count: int) -> list[Any]:
         if result.get("status") != "ok":
             refusal = result.get("response")
-            if isinstance(refusal, str) and _ENGINE_UNAVAILABLE_TEXT in refusal.lower():
+            if engine_paused_code(reason_code(result.get("code"))) or (
+                isinstance(refusal, str) and _ENGINE_UNAVAILABLE_TEXT in refusal.lower()
+            ):
                 raise EngineUnavailable("exchange refused the action: engine unavailable")
             if isinstance(refusal, str) and _RATE_LIMITED_TEXT.search(refusal):
                 raise RateLimited(

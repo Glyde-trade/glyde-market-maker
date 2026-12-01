@@ -4,6 +4,19 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.30]
+
+- The bot branches on Glyde's refusal codes (GLYDE-324, live 1 Dec 09:43):
+  - An action refused whole with an engine-pause code (`ENGINE_*`, `TRADING_HALTED`, any
+    `TRADING_DISABLED*`) is treated as the engine being unavailable, like the "Trading is
+    unavailable" text.
+  - A per-order refusal that clears by itself (`TRADING_DISABLED*` except `_OPERATOR` and
+    `_LIQUIDATION`, `ENGINE_NOT_READY`, `MARKET_DATA_UNAVAILABLE`, `POOL_REFRESHING`,
+    `ADMISSION_BUSY`) retries on the short 1/2/4 s schedule at the same price, instead of
+    backing off toward `order_refresh_time`.
+- Startup latch messages name the actual latch (`order_outcome_unknown` or
+  `cancel_outcome_unknown`).
+
 ## [0.7.29]
 
 - Live preflight reads the owner's account value from Glyde's public clearinghouseState (no key
