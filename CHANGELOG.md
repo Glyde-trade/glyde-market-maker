@@ -4,6 +4,12 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.26]
+
+- The run log records `owner_liveness` on the first `glydeLiveness` frame each connection
+  receives, with how many commands the engine had committed past this owner's evaluation:
+  proof in prod that the channel is served (gmm#185).
+
 ## [0.7.25]
 
 - The owner stream subscribes to Glyde's `glydeLiveness` (gmm#185) and resyncs at once when:

@@ -106,3 +106,23 @@ def test_a_malformed_liveness_frame_resyncs(data):
     state = installed()
     with pytest.raises(OneApiError, match="liveness"):
         state.consume({"channel": "glydeLiveness", "data": data})
+
+
+def test_the_first_liveness_frame_per_connection_is_reported_once():
+    seen = []
+    state = LiveStateClient(None, config(), on_liveness=seen.append)
+    seed(state)
+    state.consume(liveness(evaluated=3, committed=7))
+    state.consume(liveness(evaluated=7))
+    assert seen == [4]  # Commands the engine had committed past this owner's evaluation.
+
+
+def test_run_log_records_owner_liveness(tmp_path):
+    from glyde_mm.runlog import RunLog
+
+    with RunLog(tmp_path / "logs", mode="live", strategy="pure_market_making") as log:
+        log.emit("owner_liveness", committed_lag=4)
+        with pytest.raises(ValueError):
+            log.emit("owner_liveness", committed_lag=-1)
+        text = log.path.read_text()
+    assert '"event":"owner_liveness"' in text and '"committed_lag":4' in text

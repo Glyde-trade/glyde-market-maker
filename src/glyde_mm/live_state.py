@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -168,10 +168,17 @@ def stream_fault(kind: str, error: BaseException, **frame: object) -> StreamFaul
 
 class LiveStateClient:
     def __init__(
-        self, source: MarketClient, config: Config, *, metrics: Metrics | None = None
+        self,
+        source: MarketClient,
+        config: Config,
+        *,
+        metrics: Metrics | None = None,
+        on_liveness: Callable[[int], object] | None = None,
     ) -> None:
         self.source, self.config = source, config
         self.metrics = metrics
+        # Told once per connection, with the engine's lead over this owner's evaluation.
+        self.on_liveness = on_liveness
         self._account: Account | None = None
         self._account_time = 0
         self._orders: list[OpenOrder] = []
@@ -637,13 +644,16 @@ class LiveStateClient:
         } <= set(data):
             raise OneApiError("invalid liveness frame")
         try:
-            cut(data["committed"])
+            committed = cut(data["committed"])
             evaluated = cut(data["evaluated"])
             owner = None if data["owner"] is None else cut(data["owner"])
             published = None if data["published"] is None else cut(data["published"])
         except ValueError:
             raise OneApiError("invalid liveness frame") from None
         now = time.monotonic()
+        if self.on_liveness is not None:
+            self.on_liveness(max(0, committed[0] - evaluated[0]))
+            self.on_liveness = None
         self._heard_at = now
         installed = self._groups.get("mm-owner")
         if self._account is None or installed is None or "mm-owner" in self._pending:
