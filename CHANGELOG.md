@@ -4,6 +4,16 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.38]
+
+- With `reference_source: hyperliquid`, a quote the external centre puts through Glyde's book
+  now rests one tick inside it. Before, that side was dropped without a word: on prod, 1 Dec
+  22:39 to 22:41, a falling Hyperliquid price left the bot with no bid for two minutes
+  (GLYDE-438).
+- Whenever a side of the book has no resting quote, the run log says why, once per gap: price
+  ceiling or floor, size skew at its limit, below Glyde's minimum order value, ping-pong, the
+  quote action budget, or the max_position risk cap.
+
 ## [0.7.37]
 
 Founder onboarding fixes from a fresh-clone test of 0.7.36:

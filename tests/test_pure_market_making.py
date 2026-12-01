@@ -556,3 +556,69 @@ async def test_scaled_ladder_stays_within_shared_position_cap():
     finally:
         await s.stop()
         await client.close()
+
+
+def hl_strategy(center, **options):
+    """GLYDE-438's 22:40:03 state: the live config quoting off Hyperliquid while long 0.00046."""
+    client = Client()
+    lines = []
+    context = StrategyContext(
+        client,
+        "BTC",
+        D("1"),
+        D("0.00001"),
+        D("10"),
+        quote_center=lambda book: D(center),
+        report=lines.append,
+    )
+    config = PureMarketMakingConfig(
+        bid_spread=D("0.0005"),
+        ask_spread=D("0.0005"),
+        order_amount=D("0.00019"),
+        minimum_spread=D("0.00005"),
+        inventory_range_multiplier=D("12"),
+        inventory_price_skew_bps=D("5"),
+        reference_source="hyperliquid",
+        **options,
+    )
+    account = replace(client.current, equity=D("46.39"), positions={"BTC": D("0.00046")})
+    return PureMarketMakingStrategy(context, config), account, lines
+
+
+def glyde_book(bid, ask):
+    return Book("BTC", (Level(D(bid), D(1)),), (Level(D(ask), D(1)),), 1, 1.0)
+
+
+def test_a_bid_through_glydes_ask_is_held_inside_the_book_not_dropped():
+    # GLYDE-438: Hyperliquid at 59880 put the bid at 59847 while Glyde's ask had fallen to 59840;
+    # the bid was dropped without a word and the book had no bid for two minutes.
+    s, account, _ = hl_strategy("59880")
+    quotes = s.quotes(glyde_book("59839", "59840"), account)
+    assert [(o.side, o.price) for o in quotes][0] == ("buy", D("59839"))
+
+
+def test_an_ask_through_glydes_bid_is_held_inside_the_book():
+    s, account, _ = hl_strategy("59880")
+    quotes = s.quotes(glyde_book("59950", "59951"), account)
+    assert ("sell", D("59951")) in [(o.side, o.price) for o in quotes]
+
+
+async def test_a_side_left_unquoted_is_reported_once_with_its_reason():
+    s, account, lines = hl_strategy("59880", price_ceiling=D("59000"))
+    s.context.client.current = account
+    await s.on_book(glyde_book("59879", "59881"))
+    await s.on_tick(100.0)
+    assert [line for line in lines if "no bid" in line] == ["BTC: no bid quoted: price ceiling"]
+    s._needs_refresh = True
+    await s.on_tick(101.0)
+    assert len([line for line in lines if "no bid" in line]) == 1
+
+
+def test_a_side_under_the_minimum_says_so():
+    s, account, _ = hl_strategy("59880")
+    tiny = PureMarketMakingStrategy(replace(s.context, min_notional=D("1000")), s.config)
+    assert tiny.quotes(glyde_book("59879", "59881"), account) == ()
+    assert tiny.unquoted == {
+        "buy": "below Glyde's minimum order value",
+        "sell": "below Glyde's minimum order value",
+    }

@@ -67,7 +67,11 @@ def test_external_center_and_postonly_filter_use_actual_glyde_bbo():
         ),
     )
     quotes = selected.quotes(book(), Account(D(1000)))
-    assert [(row.side, row.price) for row in quotes] == [("sell", D("100.31"))]
+    # GLYDE-438: the bid the external centre puts through Glyde's 100.01 ask rests a tick inside.
+    assert [(row.side, row.price) for row in quotes] == [
+        ("buy", D("100.00")),
+        ("sell", D("100.31")),
+    ]
     assert all(row.time_in_force == "Alo" for row in quotes)
     selected.context = replace(selected.context, quote_center=None)
     with pytest.raises(RiskViolation, match="reference_unavailable"):
@@ -223,7 +227,8 @@ async def test_two_public_stream_runner_pulls_paper_quotes_and_never_leaks_autho
             await asyncio.wait_for(operation, 2)
     assert external.closed and not await paper.open_orders()
     assert bool(paper.submitted) == (mode != "missing")
-    assert all(order.side == "sell" for order in paper.submitted)  # crossing buys omitted
+    # Crossing buys rest a tick inside Glyde's 100.01 ask (GLYDE-438), never through it.
+    assert all(order.side == "sell" or order.price < D("100.01") for order in paper.submitted)
 
 
 @pytest.mark.parametrize(
