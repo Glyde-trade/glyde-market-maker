@@ -134,10 +134,21 @@ def main(argv: list[str] | None = None) -> int:
     sub = config.add_subparsers(dest="config_command", required=True)
     create = sub.add_parser("init")
     create.add_argument("--output", default="glyde-mm.yaml")
-    for name in ("paper", "run", "doctor", "preflight", "stop", "live-wizard"):
-        run = commands.add_parser(name)
-        run.add_argument("config_path", nargs="?")
-        run.add_argument("--config", dest="config_option")
+    for name, about in (
+        ("paper", "run a strategy with simulated orders on real Glyde prices"),
+        ("run", "trade live: your typed confirmation and the config's risk caps apply"),
+        ("doctor", "check public market data, your clock and (with --private) read access"),
+        ("preflight", "read-only checks before a live run; a PASS lasts 5 minutes"),
+        ("stop", "stop a running bot and cancel only its own orders for the symbol"),
+        (
+            "live-wizard",
+            "a bounded first live session: diagnostics, the same preset on paper, then live",
+        ),
+    ):
+        run = commands.add_parser(name, help=about, description=about)
+        config_help = "the bot's YAML config file (default glyde-mm.yaml)"
+        run.add_argument("config_path", nargs="?", help=config_help)
+        run.add_argument("--config", dest="config_option", help=f"{config_help}, as an option")
         if name == "paper":
             run.add_argument(
                 "--duration", type=duration, help="stop cleanly after e.g. 20s, 10m or 1h (max 24h)"
@@ -390,8 +401,10 @@ def risk_stop_hint(error: BaseException) -> str:
         if error.code == "NONCE_OUT_OF_WINDOW":
             return "\nGlyde refused the nonce as out of range: check this machine's clock (NTP)."
         return (
-            "\nGlyde refused the API wallet's signature or approval. Approve a new API wallet "
-            "for this account in the app, put its key in your bot's env file, then start again."
+            "\nGlyde no longer accepts this API key (keys expire, and are revoked with your other "
+            "sessions). Generate and approve a new one in the app (Settings > API keys), then run "
+            "`bash scripts/founder-setup.sh --new-key <preset>`. Set up by hand? Put the new key "
+            "in GLYDE_API_PRIVATE_KEY."
         )
     return ""
 

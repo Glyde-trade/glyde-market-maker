@@ -4,6 +4,21 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.37]
+
+Founder onboarding fixes from a fresh-clone test of 0.7.36:
+
+- `founder-setup.sh` installs with uv when present (it brings its own Python), gives pipx a
+  Python 3.11 or newer found on PATH, and otherwise stops with a plain message naming the
+  requirement. README and docs/founders.md state it (gmm#208).
+- `founder-setup.sh --new-key <preset>` replaces an expired or revoked API key, typed hidden, and
+  keeps the saved addresses. The `SigningRefused` stop and docs/founders.md now point to it
+  instead of an "env file" (gmm#209).
+- `glyde-mm --help` describes paper, run, doctor, preflight, stop and live-wizard, and each one's
+  config argument (gmm#210).
+- `doctor` reports Glyde's minimum order value from the same order rules preflight uses, and the
+  PRE-FLIGHT banner prints `max_total_notional=not configured` without a unit (gmm#211).
+
 ## [0.7.36]
 
 - Glyde's per-cause signed-action refusal codes (GLYDE-341, live 1 Dec 17:30):

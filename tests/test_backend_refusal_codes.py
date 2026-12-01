@@ -101,7 +101,7 @@ def test_a_key_or_approval_refusal_stops_with_a_plain_next_step(code):
     with pytest.raises(SigningRefused) as refused:
         OneApiClient._statuses(refusal("Glyde: refused", code), 1)
     assert not isinstance(refused.value, RateLimited) and code in str(refused.value)
-    assert "API wallet" in cli.risk_stop_hint(refused.value)
+    assert "--new-key" in cli.risk_stop_hint(refused.value)
 
 
 def test_a_nonce_window_refusal_stops_and_points_at_the_clock():

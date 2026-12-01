@@ -1,8 +1,8 @@
 # Founder guide: run a market-maker bot on Glyde
 
 This is the short path for Glyde team members. You need a Mac or Linux machine, a funded Glyde
-account, and about 15 minutes. You don't need to know Python, but the bot needs Python 3.11 or
-newer: with uv that's fetched for you; with pipx, pipx's own Python must be 3.11+ (Homebrew's is).
+account, and about 15 minutes. You don't need to know Python, but the machine needs Python 3.11
+or newer (or `uv`, which brings its own); the setup script checks and says what to install.
 
 ## Why everyone runs something different
 
@@ -50,8 +50,9 @@ In Glyde (https://app.glyde.trade) open **Settings → API keys**:
 
 The key stops working when it expires (30 days by default, up to 180) and when you revoke your
 other sign-in sessions, which revokes every API key. To replace it, generate and approve a new
-one, then delete `~/glyde-mm/<preset>/.agent-key` and run `founder-setup.sh` again: it asks for
-the new key.
+one, then run `bash scripts/founder-setup.sh --new-key <preset>` in your own terminal: it keeps
+your addresses and asks only for the new key, typed hidden. Do it before the old key lapses to
+avoid a stop.
 
 Then, in your own terminal (not in a chat):
 
@@ -65,6 +66,7 @@ you), writes `live.yaml`, `start.sh` and `stop.sh`, and runs a read-only preflig
 
 For `grid-wall` it centres the grid on the current price. Re-run the script any time to re-centre
 the grid, change preset, or pick up the latest version; it keeps the saved key.
+
 
 ## 3. Start, check, stop
 
@@ -119,7 +121,7 @@ opening a duplicate. With Claude Code, just ask it to report the bug (the `glyde
 | `FIX: Your Glyde account has no funds` | Deposit at least 5 USDC (native USDC on Arbitrum, the app's minimum); the preset table at the top shows each preset's resting size |
 | `FIX: Glyde is not ready for trading` | Glyde's engine is halted or recovering. Wait until https://api.glyde.trade/v1/health reports `READY`, then run `start.sh` again; the bot sweeps any orders it left resting |
 | `FIX: Glyde's health could not be read` | The bot couldn't reach https://api.glyde.trade/v1/health. Check your connection, then run `start.sh` again once it reports `READY` |
-| `Unable to run: SigningRefused: exchange refused the action (AGENT_EXPIRED)` (or `AGENT_UNKNOWN`, `AGENT_READ_ONLY`, `SIGNATURE_INVALID`, `VAULT_UNKNOWN`) | Glyde no longer accepts your API key (expired, revoked or never approved). Generate and approve a new one in the app, delete `~/glyde-mm/<preset>/.agent-key`, run `founder-setup.sh` again to enter it, then `start.sh`. `NONCE_OUT_OF_WINDOW` means this machine's clock is off: turn on network time. `NONCE_REUSED`, `NONCE_TOO_LOW` and `ACTION_EXPIRED` don't stop the bot; it signs again by itself |
+| `Unable to run: SigningRefused: exchange refused the action (AGENT_EXPIRED)` (or `AGENT_UNKNOWN`, `AGENT_READ_ONLY`, `SIGNATURE_INVALID`, `VAULT_UNKNOWN`) | Glyde no longer accepts your API key (expired, revoked or never approved). Generate and approve a new one in the app, run `bash scripts/founder-setup.sh --new-key <preset>` to enter it, then `start.sh`. `NONCE_OUT_OF_WINDOW` means this machine's clock is off: turn on network time. `NONCE_REUSED`, `NONCE_TOO_LOW` and `ACTION_EXPIRED` don't stop the bot; it signs again by itself |
 | Key or account errors | Check the owner and vault addresses, and that the API wallet is approved and not expired |
 | `PROJECTION_UNAVAILABLE` / `ENGINE_NOT_READY` | Glyde is down for the moment. Try again in a few minutes |
 

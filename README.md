@@ -9,6 +9,8 @@ agent picks it up.
 
 ## Start in three steps
 
+You need macOS or Linux with Python 3.11 or newer (or `uv`, which brings its own Python).
+
 1. `git clone https://github.com/Glyde-trade/glyde-market-maker.git && cd glyde-market-maker`
 2. Open [Claude Code](https://claude.com/claude-code) in that folder: `claude`
 3. Say **"set me up"**.
