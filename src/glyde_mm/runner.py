@@ -546,7 +546,15 @@ async def _run_session(
             if stop.is_set():
                 return
         paper = paper_factory(config.paper_balance) if config.mode == "paper" else None
-        live = LiveStateClient(source, config, metrics=metrics) if paper is None else None
+
+        def note_liveness(committed_lag: int) -> None:
+            journal.emit("owner_liveness", committed_lag=committed_lag)
+
+        live = (
+            LiveStateClient(source, config, metrics=metrics, on_liveness=note_liveness)
+            if paper is None
+            else None
+        )
         raw: PaperExchange | LiveStateClient
         if paper is not None:
             raw = paper
@@ -1112,7 +1120,9 @@ async def _run_session(
                     if await back_off(max(delay, retry_after)):
                         return
                     if live is not None:
-                        live = LiveStateClient(source, config, metrics=metrics)
+                        live = LiveStateClient(
+                            source, config, metrics=metrics, on_liveness=note_liveness
+                        )
                         raw = managed.client = live
                 try:
                     books = await _unless_stopped(stop, open_streams())

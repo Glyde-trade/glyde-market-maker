@@ -27,6 +27,8 @@ _FIELDS = {
     # A Glyde order refusal: its stable code (None when Glyde gave none) and side.
     "order_refused": {"code", "side", "reason"},
     "run_ended": {"outcome"},
+    # The first glydeLiveness frame on a connection (gmm#185): proof the channel is served.
+    "owner_liveness": {"committed_lag"},
     "stream_fault": {
         "kind",
         "cause",
@@ -38,7 +40,7 @@ _FIELDS = {
         "close_code",
     },
 }
-_COUNTERS = {"progress", "reconnected", "read_rotated", "book_fresh"}
+_COUNTERS = {"progress", "reconnected", "read_rotated", "book_fresh", "owner_liveness"}
 # Markets are config-order indexes, like metrics labels; reasons are a fixed set.
 STALE_REASONS = frozenset({"stale_book", "stale_book_source", "stale_peer"})
 _OUTCOMES = {"completed", "stopped", "cancelled", "risk_stop", "transport_error", "error"}
