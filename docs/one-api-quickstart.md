@@ -478,10 +478,35 @@ code beside it: `{"type":"error","payload":"<text>","code":"<CODE>"}`.
 | `OUTCOME_UNKNOWN` | Action reached the engine but no outcome came back (HTTP 500). It may have executed | Do not resend; reconcile by nonce, cloid or open orders |
 | `INVALID_ACTION` | Malformed or unsupported request (HTTP 400) | Fix the request |
 | `VAULT_ADDRESS_REQUIRED` | Signed action has no `vaultAddress` | Sign with your Glyde vault address |
-| `SIGNED_ACTION_REFUSED` | Signed action refused whole: signature, agent, nonce or expiry; the text names which | Fix signature, agent approval or nonce |
+| `SIGNED_ACTION_REFUSED` | Signed action refused whole; specific causes have their own codes (below) | See [signed-action refusals](#signed-action-refusals) |
 | `AUTHENTICATION_REQUIRED` | `glydeAuthenticate` refused | Check the API key |
 
 `OUTCOME_UNKNOWN` is the only code that does not mean "nothing happened".
+
+### Signed-action refusals
+
+Before running an action, Glyde checks the vault, the signature, the signer's approval, the
+nonce and `expiresAfter`, in that order. A failure there refuses the whole action
+(`{"status":"err",...}`), changes nothing, and carries the code of the first check that failed.
+The `response` text is for people; branch on `code`.
+
+```json
+{"status":"err","response":"Glyde: request expired (expiresAfter has passed)","code":"ACTION_EXPIRED"}
+```
+
+| Code | Cause | Typical bot response |
+| --- | --- | --- |
+| `SIGNATURE_INVALID` | Malformed signature; no signer recovers | Fix the signing code |
+| `VAULT_UNKNOWN` | `vaultAddress` is not a registered Glyde vault | Check the vault address |
+| `AGENT_UNKNOWN` | Signer is neither the owner nor an approved agent. Signing the wrong bytes (chain, vault or encoding) recovers another address and lands here too | Check the key, its approval and what was signed |
+| `AGENT_EXPIRED` | The agent's approval has expired | Approve a new API key |
+| `AGENT_READ_ONLY` | The agent can read but not trade | Approve it with trade permission |
+| `NONCE_REUSED` | This nonce was already used for a different action | Sign again with a fresh nonce |
+| `NONCE_TOO_LOW` | Nonce at or below the lowest of the signer's last 100 | Sign again with a higher nonce |
+| `NONCE_OUT_OF_WINDOW` | Nonce is not a millisecond timestamp from the last 2 days to the next day | Fix the clock |
+| `ACTION_EXPIRED` | `expiresAfter` has passed | Sign a new action |
+| `TRADING_DISABLED` | Glyde's signing authority is not loaded yet | Retry shortly |
+| `SIGNED_ACTION_REFUSED` | Any other whole-action refusal; the text names why | Log it; fix the request |
 
 For missing fields, unavailable histories, supported channel/action limits and
 the distinction between source support and runtime qualification, consult the
