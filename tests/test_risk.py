@@ -748,3 +748,15 @@ def test_a_cash_move_below_a_cent_stays_in_the_days_pnl():
     g.note_transfer(D("-0.004"))  # Funding-sized: not a transfer.
     g.update_account(Account(equity=D("97")))
     assert g.loss_headroom() == D("0.8")
+
+
+def test_a_resting_order_that_later_fills_leaves_the_exposure_count():
+    # GLYDE-369: a rest-then-fill stayed pending until a reconnect, counted as phantom exposure.
+    g, _ = guard()
+    order = Order(quantity=D("0.05"), client_order_id="one")
+    g.reserve(order)
+    g.set_open_orders([order])  # The owner stream shows it resting.
+    g.set_open_orders([])  # It filled.
+    g.update_account(Account(positions={"BTC": D("0.05")}))
+    assert not g.pending
+    g.validate_order("BTC", "buy", D("0.05"), D("99"))

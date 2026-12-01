@@ -9,13 +9,25 @@ import pytest
 
 from glyde_mm import dashboard
 from glyde_mm.config import Config
-from glyde_mm.models import Account, Book, Level, OrderRequest, Trade
+from glyde_mm.models import (
+    Account,
+    Book,
+    Level,
+    OpenOrder,
+    OrderRequest,
+    Trade,
+    bot_client_order_id,
+)
 from glyde_mm.paper import PaperExchange
 
 
 def guard():
     return SimpleNamespace(
-        account_state=Account(D(100)), pending={}, _equity_start=D(99), halted=None
+        account_state=Account(D(100)),
+        pending={},
+        open_orders=[],
+        _equity_start=D(99),
+        halted=None,
     )
 
 
@@ -56,6 +68,22 @@ async def test_live_snapshot_is_cached_equity_change_not_private_fill_authority(
     assert row["risk_stop"] == "order_outcome_unknown"
     assert row["fills"] is None and row["fill_count"] is None
     assert row["quotes_basis"] == "tracked_orders"
+
+
+async def test_live_quotes_show_resting_bot_orders_but_never_foreign_ones(tmp_path):
+    # GLYDE-369: a resting order leaves the in-flight list, so quotes read the venue's too.
+    publisher = dashboard.SnapshotPublisher(
+        tmp_path / "dashboard.json", Config(mode="live"), "live"
+    )
+    observed = guard()
+    observed.pending["inflight"] = OrderRequest("BTC", "buy", D(1), D(99))
+    observed.open_orders = [
+        OpenOrder("1", "BTC", "sell", D(2), D(101), bot_client_order_id()),
+        OpenOrder("2", "BTC", "sell", D(3), D(102), "manual"),
+    ]
+    await publisher.publish(observed)
+    quotes = dashboard.read_snapshot(publisher.path)["snapshot"]["quotes"]
+    assert sorted((q["side"], q["price"]) for q in quotes) == [("buy", "99"), ("sell", "101")]
 
 
 async def test_stale_missing_future_and_unknown_facts_are_not_live(tmp_path):

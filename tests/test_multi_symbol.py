@@ -92,7 +92,12 @@ def test_exact_total_boundary_and_external_open_order_dedup():
     g.reserve(order)
     g.set_open_orders([OpenOrder("1", "BTC", "buy", D(".1"), D(99), "first")])
     g.validate_order("BTC", "buy", D(".1"), D(99))
-    g.set_open_orders([OpenOrder("2", "ETH", "sell", D(".01"), D(11), "external")])
+    g.set_open_orders(
+        [
+            OpenOrder("1", "BTC", "buy", D(".1"), D(99), "first"),
+            OpenOrder("2", "ETH", "sell", D(".01"), D(11), "external"),
+        ]
+    )
     with pytest.raises(RiskViolation, match="max_total_notional"):
         g.validate_order("BTC", "buy", D(".1"), D(99))
 
