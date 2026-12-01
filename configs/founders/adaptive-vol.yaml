@@ -1,4 +1,5 @@
 # Founder preset: adaptive-vol
+# Menu: Mid book: 6 Avellaneda levels per side from >=0.15%; spreads widen and tighten with volatility
 # Avellaneda-Stoikov. Spread and quote centre move with measured volatility and inventory:
 # tighter in calm markets, wider in fast ones. 6 levels per side from >=0.15%, 0.04% apart.
 # Warms up on 4 consecutive 15-second price samples (~1 min) before the first quote; Glyde's

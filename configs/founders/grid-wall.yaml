@@ -1,4 +1,5 @@
 # Founder preset: grid-wall
+# Menu: Wide book: 16 static grid levels across +/-2.5% of today's price
 # Fixed grid. 16 static levels across a band you set around today's price (setup uses
 # mid +/-2.5%). Orders stay put as the market moves, building visible depth further out.
 # Quotes retire if price leaves the band; re-run setup to re-centre it.
