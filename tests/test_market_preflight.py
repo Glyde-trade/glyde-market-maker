@@ -49,13 +49,18 @@ class Public:
         self.fake.set_book("BTC", bids=[("99", "10")], asks=[("101", "10")])
         self.metadata = metadata
         self.requests = []
+        self.equity = "250.0"
 
     def handle(self, request):
         body = json.loads(request.content)
         assert request.url.path.endswith("/info")
-        assert body["type"] in {"meta", "l2Book"} and "user" not in body
         assert "X-Glyde-API-Key" not in request.headers
         self.requests.append(body)
+        if body["type"] == "clearinghouseState":
+            # Glyde answers an address's equity publicly; the preflight sends no key for it.
+            assert body["user"] == "0x" + "1" * 40
+            return httpx.Response(200, json={"marginSummary": {"accountValue": self.equity}})
+        assert body["type"] in {"meta", "l2Book"} and "user" not in body
         result = self.fake.info(body)
         if body["type"] == "meta":
             if self.metadata is not None:
@@ -78,7 +83,7 @@ async def test_public_pass_records_exact_hash_without_private_or_signing(tmp_pat
     assert len(lines) == 1 and lines[0].startswith(f"PASS {config_hash(config)}")
     assert "GLYDE_API_PRIVATE_KEY=present" in lines[0] and "tick=" in lines[0]
     assert "never-read" not in lines[0]
-    assert [r["type"] for r in public.requests] == ["meta", "l2Book"]
+    assert [r["type"] for r in public.requests] == ["meta", "l2Book", "clearinghouseState"]
     require_preflight(config, tmp_path)
     receipt = next(tmp_path.glob("preflight-*.json"))
     assert receipt.stat().st_mode & 0o777 == 0o600
@@ -445,3 +450,32 @@ async def test_skew_maximum_cannot_mask_off_lot_nominal_ladder(tmp_path, increme
         assert not list(tmp_path.glob("preflight-*.json"))
     else:
         require_preflight(config, tmp_path)
+
+
+async def test_live_preflight_refuses_an_unfunded_account_in_plain_words(tmp_path):
+    # gmm#194: a new account with no deposit passed preflight, then stopped on invalid_account.
+    public, lines = Public(), []
+    public.equity = "0.0"
+    assert (
+        await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 1
+    )
+    assert any(
+        line.startswith("FIX: ") and "no funds" in line and "at least 5 USDC" in line
+        for line in lines
+    ), lines
+    assert not any(line.startswith("PASS") for line in lines)
+
+
+async def test_paper_preflight_never_reads_an_account(tmp_path):
+    public = Public()
+    public.equity = "0.0"
+    paper = replace(selected(), mode="paper")
+    assert await check(paper, tmp_path, client_factory=public.factory, report=lambda _: None) == 0
+    assert all(body["type"] != "clearinghouseState" for body in public.requests)
+
+
+def test_a_live_start_on_an_unfunded_account_says_to_deposit():
+    from glyde_mm.risk import RiskViolation
+
+    message = cli.risk_stop_hint(RiskViolation("invalid_account"))
+    assert "no funds" in message and "at least 5 USDC" in message
