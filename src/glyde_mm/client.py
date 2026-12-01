@@ -150,6 +150,7 @@ TRANSIENT_REFUSALS = frozenset(
     {"MARKET_DATA_UNAVAILABLE", "POOL_REFRESHING", "ADMISSION_BUSY", "ENGINE_NOT_READY"}
 )
 _TRADING_DISABLED = "TRADING_DISABLED"
+_OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
 _ENGINE_UNAVAILABLE_TEXT = "trading is unavailable"
 _RATE_LIMITED_TEXT = re.compile(r"rate.?limit|too many requests|budget", re.IGNORECASE)
 RATE_LIMIT_RETRY_MAX_SECONDS = 300.0
@@ -165,6 +166,15 @@ _RESUBSCRIBE_TEXT = {
 
 def reason_code(value: object) -> str | None:
     return value if isinstance(value, str) and _REASON_CODE.fullmatch(value) else None
+
+
+def _response_code(response: httpx.Response) -> str | None:
+    """An error body's refusal code: the backend's ``code``, or a projection's ``reasonCode``."""
+    try:
+        body = response.json()
+        return reason_code(body.get("code")) or reason_code(body.get("reasonCode"))
+    except (ValueError, AttributeError):
+        return None
 
 
 def engine_paused_code(code: str | None) -> bool:
@@ -528,14 +538,15 @@ class OneApiClient:
                 "exchange refused the action: rate limited",
                 _rate_limit_seconds(response.headers.get("Retry-After")),
             )
-        if response.status_code >= 500 and action:
-            raise OutcomeUnknown("exchange outcome unknown; reconcile the original request")
-        if response.status_code == 503:
-            try:
-                code = reason_code(response.json().get("reasonCode"))
-            except (ValueError, AttributeError):
-                code = None
-            raise OneApiHTTPError(503, code)
+        if response.status_code >= 500:
+            code = _response_code(response) if response.status_code == 503 else None
+            if action and engine_paused_code(code):
+                # GLYDE-335: a coded 503 is a refusal before sending; 500 is OUTCOME_UNKNOWN.
+                raise EngineUnavailable("exchange refused the action: engine unavailable")
+            if action:
+                raise OutcomeUnknown("exchange outcome unknown; reconcile the original request")
+            if response.status_code == 503:
+                raise OneApiHTTPError(503, code)
         if response.status_code != 200:
             raise OneApiHTTPError(response.status_code)
         try:
@@ -741,6 +752,8 @@ class OneApiClient:
     def _statuses(result: dict[str, Any], count: int) -> list[Any]:
         if result.get("status") != "ok":
             refusal = result.get("response")
+            if reason_code(result.get("code")) == _OUTCOME_UNKNOWN:
+                raise OutcomeUnknown("exchange outcome unknown; reconcile the original request")
             if engine_paused_code(reason_code(result.get("code"))) or (
                 isinstance(refusal, str) and _ENGINE_UNAVAILABLE_TEXT in refusal.lower()
             ):
