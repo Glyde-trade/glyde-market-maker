@@ -466,6 +466,23 @@ an unknown code as "log it and back off".
 Every `TRADING_DISABLED*` code shares that prefix: match the prefix to pause quoting and
 the full code to choose how long.
 
+Refusals from Glyde's API edge, before or around the engine, carry a top-level `code`
+too, with unchanged text. A WebSocket post error keeps its string payload and adds the
+code beside it: `{"type":"error","payload":"<text>","code":"<CODE>"}`.
+
+| Code | Cause | Typical bot response |
+| --- | --- | --- |
+| `CAPACITY_EXCEEDED` | No room for the request (HTTP 429), or body too large. Nothing was sent | Retry with backoff; shrink oversized actions |
+| `RATE_LIMITED` | Connection request rate limit (HTTP 429). Nothing was sent | Retry with backoff |
+| `PROJECTION_UNAVAILABLE` | Glyde cannot take actions right now (HTTP 503). Nothing was sent | Retry shortly; poll `/v1/status` |
+| `OUTCOME_UNKNOWN` | Action reached the engine but no outcome came back (HTTP 500). It may have executed | Do not resend; reconcile by nonce, cloid or open orders |
+| `INVALID_ACTION` | Malformed or unsupported request (HTTP 400) | Fix the request |
+| `VAULT_ADDRESS_REQUIRED` | Signed action has no `vaultAddress` | Sign with your Glyde vault address |
+| `SIGNED_ACTION_REFUSED` | Signed action refused whole: signature, agent, nonce or expiry; the text names which | Fix signature, agent approval or nonce |
+| `AUTHENTICATION_REQUIRED` | `glydeAuthenticate` refused | Check the API key |
+
+`OUTCOME_UNKNOWN` is the only code that does not mean "nothing happened".
+
 For missing fields, unavailable histories, supported channel/action limits and
 the distinction between source support and runtime qualification, consult the
 [verification and compatibility gaps](#verification-and-compatibility-gaps). For a paper-first strategy and risk
