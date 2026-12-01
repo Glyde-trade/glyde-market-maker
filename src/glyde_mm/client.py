@@ -557,6 +557,16 @@ class OneApiClient:
             raise OneApiError("One API returned invalid JSON") from None
         return result
 
+    async def health(self) -> tuple[str, str | None] | None:
+        """Glyde's public health state and reason code, or None when health is unreachable."""
+        try:
+            response = await self._http.get(self.config.base_url.rstrip("/") + "/health")
+            body = response.json()
+            state, reason = reason_code(body.get("state")), reason_code(body.get("reason"))
+        except (httpx.TransportError, ValueError, AttributeError):
+            return None
+        return (state, reason) if state is not None else None
+
     async def engine_ready(self) -> bool | None:
         """Glyde's public health: True when READY, False while it reports the engine
         unavailable (HTTP 503 with a state), None when health itself is unreachable."""

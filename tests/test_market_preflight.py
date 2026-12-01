@@ -50,8 +50,14 @@ class Public:
         self.metadata = metadata
         self.requests = []
         self.equity = "250.0"
+        self.health = (200, {"state": "READY", "reason": None})
 
     def handle(self, request):
+        if request.method == "GET" and request.url.path.endswith("/health"):
+            status, health = self.health
+            if health is None:
+                raise httpx.ConnectError("health unreachable", request=request)
+            return httpx.Response(status, json=health)
         body = json.loads(request.content)
         assert request.url.path.endswith("/info")
         assert "X-Glyde-API-Key" not in request.headers
@@ -464,6 +470,41 @@ async def test_live_preflight_refuses_an_unfunded_account_in_plain_words(tmp_pat
         for line in lines
     ), lines
     assert not any(line.startswith("PASS") for line in lines)
+
+
+async def test_live_preflight_refuses_to_start_while_glyde_is_not_ready(tmp_path):
+    # gmm#205: preflight passed during the 1 Dec 17:30 ADAPTER_INTEGRITY_CONFLICT halt.
+    public, lines = Public(), []
+    public.health = (
+        503,
+        {"state": "PROJECTION_UNAVAILABLE", "reason": "ADAPTER_INTEGRITY_CONFLICT"},
+    )
+    assert (
+        await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 1
+    )
+    assert any(
+        line.startswith("FIX: ")
+        and "not ready for trading" in line
+        and "PROJECTION_UNAVAILABLE (ADAPTER_INTEGRITY_CONFLICT)" in line
+        for line in lines
+    ), lines
+    assert not list(tmp_path.glob("preflight-*.json"))
+
+
+async def test_live_preflight_refuses_when_glyde_health_cannot_be_read(tmp_path):
+    public, lines = Public(), []
+    public.health = (200, None)
+    assert (
+        await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 1
+    )
+    assert any(line.startswith("FIX: ") and "health could not be read" in line for line in lines)
+
+
+async def test_paper_preflight_does_not_need_glyde_ready(tmp_path):
+    public = Public()
+    public.health = (503, {"state": "PROJECTION_UNAVAILABLE", "reason": "ENGINE_HALTED"})
+    paper = replace(selected(), mode="paper")
+    assert await check(paper, tmp_path, client_factory=public.factory, report=lambda _: None) == 0
 
 
 async def test_paper_preflight_never_reads_an_account(tmp_path):
