@@ -213,6 +213,23 @@ UNFUNDED = (
 )
 
 
+def not_ready(health: tuple[str, str | None] | None) -> list[str]:
+    """The fix for a live start while Glyde's engine is not ready, if it is not."""
+    if health is None:
+        return [
+            "Glyde's health could not be read, so trading readiness is unknown. Check "
+            "api.glyde.trade/v1/health and start again once it reports READY."
+        ]
+    state, reason = health
+    if state == "READY":
+        return []
+    shown = f"{state} ({reason})" if reason else state
+    return [
+        f"Glyde is not ready for trading: health reports {shown}. Start again once "
+        "api.glyde.trade/v1/health reports READY; the bot sweeps its resting orders at startup."
+    ]
+
+
 async def check(
     config: Config,
     directory: Path,
@@ -263,6 +280,10 @@ async def check(
                     if summary:
                         details.append(summary)
                     total += notional
+                health = getattr(client, "health", None)
+                # gmm#205: preflight passed during an ADAPTER_INTEGRITY_CONFLICT halt.
+                if config.mode == "live" and health is not None:
+                    fixes.extend(not_ready(await health()))
                 equity = getattr(client, "public_equity", None)
                 # gmm#194: an unfunded account passed here, then stopped on invalid_account.
                 if config.mode == "live" and equity is not None:

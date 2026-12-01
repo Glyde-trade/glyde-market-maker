@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.35]
+
+- A live `glyde-mm preflight` fails unless Glyde's health reports READY, naming the state and
+  reason it saw, or saying health could not be read (gmm#205). It passed during the 1 Dec 17:30
+  ADAPTER_INTEGRITY_CONFLICT halt, so a founder could start a bot into an outage. Paper
+  preflight does not need Glyde ready.
+
 ## [0.7.34]
 
 - `inventory_price_skew_bps` (pure market making, default 0) moves both quotes away from the

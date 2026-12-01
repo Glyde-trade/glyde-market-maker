@@ -335,6 +335,8 @@ async def test_real_fake_client_paper_then_signed_live_and_timer_cleanup(tmp_pat
         transport = fake.http_transport()
 
         async def observe(request):
+            if request.url.path.endswith("/health"):
+                return httpx.Response(200, json={"state": "READY", "reason": None})
             if request.url.path.endswith("/exchange"):
                 assert selected.mode == "live" and stages[-1] == "live"
                 envelope = json.loads(request.content)
