@@ -70,3 +70,37 @@ def test_setup_paper_copy_loads_without_account_details(path, tmp_path):
     config = load_config(out)
     assert config.mode == "paper" and config.symbol == "BTC"
     validate_strategy_config(config.strategy, config.strategy_config)
+
+
+def menu_line(path: Path) -> str:
+    lines = [line for line in path.read_text().splitlines() if line.startswith("# Menu: ")]
+    assert len(lines) == 1, f"{path.name} needs exactly one '# Menu: ' line"
+    return lines[0].removeprefix("# Menu: ")
+
+
+def percent(value) -> str:
+    return f"{float(value) * 100:.2f}".rstrip("0").rstrip(".") + "%"
+
+
+@pytest.mark.parametrize("path", PRESETS, ids=lambda p: p.stem)
+def test_setup_menu_line_matches_the_preset(path):
+    # gmm#193: the setup menu described old level counts and ranges for four presets.
+    import yaml
+
+    config = yaml.safe_load(path.read_text())
+    strategy, menu = config["strategy_config"], menu_line(path)
+    levels = strategy.get("order_levels", strategy.get("levels"))
+    assert f"{levels} " in menu, (path.stem, menu)
+    if config["strategy"] == "pure_market_making":
+        first = float(strategy["bid_spread"])
+        last = first + float(strategy["order_level_spread"]) * (levels - 1)
+        span = f"{percent(first)}–{percent(last)}"
+        assert span in menu, (path.stem, menu, span)
+        docs = (ROOT / "docs/founders.md").read_text()
+        row = next(line for line in docs.splitlines() if line.startswith(f"| `{path.stem}`"))
+        assert span in row, (path.stem, row, span)
+
+
+def test_setup_menu_reads_preset_menu_lines():
+    script = (ROOT / "scripts/founder-setup.sh").read_text()
+    assert "DESCRIPTIONS=(" not in script and "# Menu: " in script

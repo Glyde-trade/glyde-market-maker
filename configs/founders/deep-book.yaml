@@ -1,4 +1,5 @@
 # Founder preset: deep-book
+# Menu: Outer book: 8 larger levels per side, 0.8%–1.64% off mid, slow refresh
 # Pure market making, wide. 8 levels per side from 0.8% to 1.64% with larger size, slow refresh.
 # Gives the outer book real depth; rarely fills.
 # Glyde allows each account 30 order placements and 20 cancels per minute; this preset is sized to stay

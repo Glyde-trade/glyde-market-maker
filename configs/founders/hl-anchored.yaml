@@ -1,4 +1,5 @@
 # Founder preset: hl-anchored
+# Menu: Near book: 8 levels per side, 0.08%–0.22% off Hyperliquid's live price, not Glyde's
 # Pure market making centred on Hyperliquid's live mid instead of Glyde's.
 # 8 levels per side from 0.08% to 0.22%. Follows the external market; stops if HL and Glyde
 # disagree by more than 1% or the HL feed goes stale (restart after checking why).

@@ -1,4 +1,5 @@
 # Founder preset: inventory-shy
+# Menu: Mid book: 6 volatility-priced levels per side from >=0.3%, smaller on the side that grows its position
 # Inventory-skewed Avellaneda. Prices like adaptive-vol but shrinks orders on the side that
 # would grow its position, so it leans back toward flat. 6 levels per side from >=0.3%, 0.05% apart.
 # Glyde allows each account 30 order placements and 20 cancels per minute; this preset is sized to stay

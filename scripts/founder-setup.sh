@@ -15,14 +15,16 @@ REPO_URL="https://github.com/Glyde-trade/glyde-market-maker.git"
 RAW_URL="https://raw.githubusercontent.com/Glyde-trade/glyde-market-maker/master/configs/founders"
 API="https://api.glyde.trade/v1"
 PRESETS=(tight-ladder hl-anchored adaptive-vol inventory-shy grid-wall deep-book)
-DESCRIPTIONS=(
-  "Inner book: 20 small levels per side, \$3 apart, from ~\$18 off mid (fixed spreads)"
-  "Near book: 10 levels per side centred on Hyperliquid's live price, not Glyde's"
-  "Mid book: Avellaneda spreads that widen and tighten with volatility"
-  "Mid book: volatility pricing that shrinks orders on the side that grows its position"
-  "Wide book: 24 static grid levels across +/-2.5% around today's price"
-  "Outer book: 12 larger levels per side from 0.8% to 1.7% off mid"
-)
+# The menu shows each preset's "# Menu:" line, so it always describes what the config places.
+menu_line() {
+  local file
+  file="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/configs/founders/$1.yaml"
+  if [[ -f "$file" ]]; then
+    sed -n 's/^# Menu: //p' "$file"
+  else
+    curl -fsSL -m 5 "$RAW_URL/$1.yaml" 2>/dev/null | sed -n 's/^# Menu: //p' || true
+  fi
+}
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
@@ -34,7 +36,7 @@ preset="${1:-}"
 # --- 1. Pick a preset ---------------------------------------------------------------------------
 if [[ -z "$preset" ]]; then
   say "Pick a preset. Each founder should run a different one so the book gets varied logic."
-  for i in "${!PRESETS[@]}"; do printf '  %d) %-14s %s\n' $((i + 1)) "${PRESETS[$i]}" "${DESCRIPTIONS[$i]}"; done
+  for i in "${!PRESETS[@]}"; do printf '  %d) %-14s %s\n' $((i + 1)) "${PRESETS[$i]}" "$(menu_line "${PRESETS[$i]}")"; done
   [[ -t 0 ]] || die "pass a preset name, e.g. bash scripts/founder-setup.sh --paper tight-ladder"
   read -r -p "Number: " choice
   [[ "$choice" =~ ^[1-6]$ ]] || die "choose a number from 1 to ${#PRESETS[@]}"

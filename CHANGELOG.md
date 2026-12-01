@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.28]
+
+- `scripts/founder-setup.sh` builds its preset menu from each preset's `# Menu:` line, so it
+  describes what the config places. Its hard-coded list had drifted for tight-ladder,
+  hl-anchored, grid-wall and deep-book (gmm#193). A test checks each menu line's level count
+  and, for pure market making, its spread range against the config and docs/founders.md.
+
 ## [0.7.27]
 
 - A cancel whose outcome was unknown no longer ends the run once the halt sweep proves every
