@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.27]
+
+- A cancel whose outcome was unknown no longer ends the run once the halt sweep proves every
+  original closed. On 1 Dec 04:28 (gmm#191), across a Prime roll, the cancel's proof timed out,
+  the sweep's history check logged "cancel_outcome_unknown resolved", and the original
+  OutcomeUnknown still stopped the bot. An unproven cancel, or a cancel answering for the wrong
+  order, still stops it.
+
 ## [0.7.26]
 
 - The run log records `owner_liveness` on the first `glydeLiveness` frame each connection
