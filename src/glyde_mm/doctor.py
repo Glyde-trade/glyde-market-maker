@@ -14,6 +14,7 @@ import httpx
 
 from .client import OneApiClient, OneApiError, OneApiHTTPError
 from .config import load_config
+from .order_rules import order_rules
 from .risk import RiskLimits
 from .runner import _price_tick
 from .strategies.factory import validate_strategy_config
@@ -108,7 +109,12 @@ async def check(
                 report("Public info: OK")
                 report(f"Quantity step: {Decimal(1).scaleb(-size):f}")
                 report(f"Runner price tick at current midpoint: {tick:f}")
-                report("Venue minimum order size/notional: unavailable in public metadata")
+                # gmm#211: the same Glyde order rules preflight sizes against.
+                try:
+                    minimum = f"{order_rules(market).minimum_notional:f} USDC (Glyde order rules)"
+                except ValueError:
+                    minimum = "unavailable (Glyde order rules missing from metadata)"
+                report(f"Venue minimum order value: {minimum}")
             if private:
                 try:
                     await client.account()

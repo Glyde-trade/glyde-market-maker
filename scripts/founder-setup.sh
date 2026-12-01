@@ -3,7 +3,9 @@
 #
 #   bash scripts/founder-setup.sh --paper [preset]   # no account or key: simulated orders only
 #   bash scripts/founder-setup.sh [preset]           # live: addresses + API key, run in YOUR terminal
+#   bash scripts/founder-setup.sh --new-key [preset] # replace an expired or revoked API key
 #
+# Needs Python 3.11 or newer (uv brings its own).
 # Installs glyde-mm and writes ~/glyde-mm/<preset>/ with paper.yaml and paper.sh. Live setup also
 # asks for your public owner/vault addresses (or reads GLYDE_OWNER / GLYDE_VAULT) and your API key,
 # typed hidden, and writes live.yaml, start.sh and stop.sh. The key is stored only in
@@ -30,7 +32,16 @@ say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 paper_only=0
-if [[ "${1:-}" == --paper ]]; then paper_only=1; shift; fi
+new_key=0
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --paper) paper_only=1 ;;
+    --new-key) new_key=1 ;;
+    *) die "unknown option $1 (use --paper or --new-key)" ;;
+  esac
+  shift
+done
+((paper_only && new_key)) && die "--new-key replaces a live bot's API key; it does not apply to --paper"
 preset="${1:-}"
 
 # --- 1. Pick a preset ---------------------------------------------------------------------------
@@ -49,11 +60,24 @@ say "Setting up '$preset' in $dir"
 # --- 2. Install glyde-mm ------------------------------------------------------------------------
 export PATH="$HOME/.local/bin:$PATH"
 say "Installing the latest glyde-mm"
-if command -v pipx >/dev/null 2>&1; then
-  pipx ensurepath >/dev/null 2>&1 || true
-  pipx install --force "git+$REPO_URL" >/dev/null
-elif command -v uv >/dev/null 2>&1; then
+# glyde-mm needs Python 3.11+; pipx otherwise uses its own, possibly older, Python (gmm#208).
+python311() {
+  local candidate
+  for candidate in python3.13 python3.12 python3.11 python3; do
+    if command -v "$candidate" >/dev/null 2>&1 \
+      && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+if command -v uv >/dev/null 2>&1; then
   uv tool install --force --python 3.11 "git+$REPO_URL" >/dev/null
+elif command -v pipx >/dev/null 2>&1; then
+  python=$(python311) || die "glyde-mm needs Python 3.11 or newer, and none was found. Install it (Ubuntu: sudo apt install python3.11; macOS: brew install python) or install uv (https://docs.astral.sh/uv/), then re-run."
+  pipx ensurepath >/dev/null 2>&1 || true
+  pipx install --force --python "$python" "git+$REPO_URL" >/dev/null
 elif command -v brew >/dev/null 2>&1; then
   brew install pipx
   pipx ensurepath >/dev/null 2>&1 || true
@@ -107,6 +131,10 @@ fi
 
 # --- 4. Account details (Glyde: Settings > API keys > Bot settings) --------------------------------
 owner="${GLYDE_OWNER:-}" vault="${GLYDE_VAULT:-}"
+if [[ -f "$dir/live.yaml" ]]; then  # A re-run (or --new-key) keeps the addresses already set up.
+  [[ -n "$owner" ]] || owner=$(sed -n "s/^owner: '\(0x[0-9a-fA-F]\{40\}\)'$/\1/p" "$dir/live.yaml")
+  [[ -n "$vault" ]] || vault=$(sed -n "s/^vault_address: '\(0x[0-9a-fA-F]\{40\}\)'$/\1/p" "$dir/live.yaml")
+fi
 if [[ -z "$owner" || -z "$vault" ]]; then
   [[ -t 0 ]] || die "set GLYDE_OWNER and GLYDE_VAULT, or run this in your own terminal"
   say "Your Glyde account (public addresses from Settings > API keys > Bot settings)"
@@ -116,11 +144,11 @@ fi
 [[ "$owner" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "the account address must be 0x followed by 40 hex characters"
 [[ "$vault" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "the vault address must be 0x followed by 40 hex characters"
 
-if [[ -s "$dir/.agent-key" ]]; then
+if [[ -s "$dir/.agent-key" ]] && ((!new_key)); then
   chmod 600 "$dir/.agent-key"
-  say "Keeping the API key already saved in $dir/.agent-key"
+  say "Keeping the API key already saved in $dir/.agent-key (replace it with --new-key)"
 else
-  [[ -t 0 ]] || die "no key in $dir/.agent-key yet. Run this script in your own terminal so you can type it hidden."
+  [[ -t 0 ]] || die "type the API key hidden: run this script in your own terminal."
   say "API key private key (shown once when you generated it). Typing is hidden; it is saved only to $dir/.agent-key"
   read -r -s -p "Agent private key: " key
   echo

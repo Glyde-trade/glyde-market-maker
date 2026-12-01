@@ -19,10 +19,12 @@ def summary(config: Config) -> str:
         if not config.markets
         else ",".join(f"{m.symbol}:{m.risk.max_position}" for m in config.market_configs())
     )
+    total = config.risk.max_total_notional
+    total_text = "not configured" if total is None else f"{total} USDC"
     return (
         f"PRE-FLIGHT | mode={config.mode.upper()} | symbol={','.join(config.symbols)}"
         f" | max_position={caps} base"
-        f" | max_total_notional={config.risk.max_total_notional or 'not configured'} USDC"
+        f" | max_total_notional={total_text}"
         f" | max_order_notional={config.risk.max_order_notional} USDC"
         f" | max_daily_loss={config.risk.max_daily_loss} USDC"
         f" | book_age={config.risk.stale_book_seconds}s"

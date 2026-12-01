@@ -263,7 +263,9 @@ def test_market_precision_and_tick_are_distinct_from_unavailable_minima(
     output = capsys.readouterr().out
     assert "Quantity step: 0.00001" in output
     assert "Runner price tick at current midpoint: 10" in output
-    assert "Venue minimum order size/notional: unavailable" in output
+    assert (
+        "Venue minimum order value: unavailable (Glyde order rules missing from metadata)" in output
+    )
     assert "Signing/trading permissions and live execution are not verified" in output
 
 
@@ -389,3 +391,21 @@ def test_other_public_failures_keep_generic_diagnostic(configuration, monkeypatc
     assert "One API may not be deployed yet" not in output
     assert "secret" not in output
     assert len(calls) == 1
+
+
+def test_doctor_reports_the_minimum_order_value_preflight_uses(configuration, monkeypatch, capsys):
+    # gmm#211: doctor said the minimum was unavailable while preflight showed Glyde's $10.
+    from order_rules_fixture import native_rules
+
+    meta = {"universe": [{"name": "BTC", "szDecimals": 5, "glydeOrderRules": native_rules()}]}
+    install_public_info(monkeypatch, payload=meta)
+    assert main(["doctor", str(configuration)]) == 0
+    assert "Venue minimum order value: 10 USDC (Glyde order rules)" in capsys.readouterr().out
+
+
+def test_banner_prints_no_unit_after_an_unset_cap():
+    from glyde_mm.config import Config
+    from glyde_mm.preflight import summary
+
+    line = summary(Config())
+    assert "max_total_notional=not configured |" in line and "not configured USDC" not in line
