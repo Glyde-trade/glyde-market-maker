@@ -4,6 +4,16 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.31]
+
+- Glyde's backend refusal codes (GLYDE-335, live 1 Dec 10:19) decide whether a signed action
+  may have committed:
+  - An HTTP 503 whose body carries an engine-pause code (`PROJECTION_UNAVAILABLE` and the
+    rest) is a definite refusal: nothing was sent, so the bot pauses instead of latching the
+    orders as outcome unknown. Any other 5xx, and an uncoded 503, still reconciles.
+  - `OUTCOME_UNKNOWN` in a receipt reconciles the original request; it is never a plain refusal.
+  - Read refusals take their code from the backend's `code` field as well as `reasonCode`.
+
 ## [0.7.30]
 
 - The bot branches on Glyde's refusal codes (GLYDE-324, live 1 Dec 09:43):
