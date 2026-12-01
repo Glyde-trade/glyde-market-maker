@@ -85,6 +85,7 @@ minute (`adaptive-vol` and `inventory-shy` warm up for about a minute first).
 | `quoting paused (stale BTC)` | No fresh prices for a moment; it resumes on its own |
 | `ENGINE_NOT_READY`, `PROJECTION_UNAVAILABLE`, `NATIVE_READ_UNAVAILABLE` | Glyde itself is unavailable. The bot pulls its orders and waits (up to 30 minutes) |
 | `order history proves N late-receipt cancel(s) closed` | Startup tidy-up of earlier orders |
+| `Unable to run: RiskViolation: invalid_account` | Your Glyde account has no funds (or its balance couldn't be read). Deposit at least 5 USDC (native USDC on Arbitrum) in the app, then run `start.sh` again |
 | `Unable to run: ...` and your shell prompt returns | The bot stopped. Run `start.sh` again, then report it if it's new (below) |
 
 If your book side looks thinner than expected, the usual reasons are: Glyde was briefly
@@ -109,6 +110,7 @@ opening a duplicate. With Claude Code, just ask it to report the bug (the `glyde
 |---|---|
 | `FIX ... one_side` or `max_position` | The ladder is bigger than the position cap. Lower `order_amount` or raise `risk.max_position` in `live.yaml` |
 | `FIX ... max_order_notional` | The biggest level is over the per-order cap at today's price. Raise `risk.max_order_notional` |
+| `FIX: Your Glyde account has no funds` | Deposit at least 5 USDC (native USDC on Arbitrum, the app's minimum); the preset table at the top shows each preset's resting size |
 | Key or account errors | Check the owner and vault addresses, and that the API wallet is approved and not expired |
 | `PROJECTION_UNAVAILABLE` / `ENGINE_NOT_READY` | Glyde is down for the moment. Try again in a few minutes |
 

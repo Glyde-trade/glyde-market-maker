@@ -365,7 +365,10 @@ def main(argv: list[str] | None = None) -> int:
             if isinstance(cause, (OneApiError, RiskViolation))
             else ""
         )
-        print(f"Unable to run: {type(error).__name__}: {error}{detail}", file=sys.stderr)
+        print(
+            f"Unable to run: {type(error).__name__}: {error}{detail}{risk_stop_hint(error)}",
+            file=sys.stderr,
+        )
         return 1
     except (ValueError, OSError, TimeoutError) as error:
         # These bodies can include HTTP headers or local credential paths: name the type only.
@@ -375,6 +378,15 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+
+def risk_stop_hint(error: BaseException) -> str:
+    """Plain next step for a stop a first-time operator can fix themselves."""
+    if isinstance(error, RiskViolation) and str(error) == "invalid_account":
+        from .market_preflight import UNFUNDED
+
+        return f"\n{UNFUNDED}"
+    return ""
 
 
 if __name__ == "__main__":

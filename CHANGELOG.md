@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.29]
+
+- Live preflight reads the owner's account value from Glyde's public clearinghouseState (no key
+  sent) and fails an unfunded account with "Your Glyde account has no funds. Deposit at least
+  5 USDC (native USDC on Arbitrum, the app's minimum)…". A new account used to pass preflight and
+  then stop on `RiskViolation: invalid_account` (gmm#194). That stop now prints the same advice,
+  and docs/founders.md lists both.
+
 ## [0.7.28]
 
 - `scripts/founder-setup.sh` builds its preset menu from each preset's `# Menu:` line, so it

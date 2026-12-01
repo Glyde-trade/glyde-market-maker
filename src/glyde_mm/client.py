@@ -538,6 +538,14 @@ class OneApiClient:
             return False
         return None
 
+    async def public_equity(self, user: str) -> Decimal:
+        """An address's account value from Glyde's public clearinghouseState; no key is sent."""
+        state = await self._post("/info", {"type": "clearinghouseState", "user": user})
+        try:
+            return Decimal(str(state["marginSummary"]["accountValue"]))
+        except (KeyError, TypeError, ArithmeticError):
+            raise OneApiError("invalid public account value") from None
+
     async def info(self, body: dict[str, Any]) -> Any:
         return await self._post(
             "/info",

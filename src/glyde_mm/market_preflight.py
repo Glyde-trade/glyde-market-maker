@@ -206,6 +206,13 @@ def _market_fixes(config: Config, market: JsonObject, book: Book) -> tuple[list[
     return fixes, details, notional
 
 
+# The app's minimum deposit (native USDC on Arbitrum), read from Glyde's deposit routes, 1 Dec.
+UNFUNDED = (
+    "Your Glyde account has no funds. Deposit at least 5 USDC (native USDC on Arbitrum, the "
+    "app's minimum) before going live; docs/founders.md shows each preset's resting size."
+)
+
+
 async def check(
     config: Config,
     directory: Path,
@@ -256,6 +263,11 @@ async def check(
                     if summary:
                         details.append(summary)
                     total += notional
+                equity = getattr(client, "public_equity", None)
+                # gmm#194: an unfunded account passed here, then stopped on invalid_account.
+                if config.mode == "live" and equity is not None:
+                    if not await equity(config.owner) > 0:
+                        fixes.append(UNFUNDED)
             if (
                 config.risk.max_total_notional is not None
                 and total > config.risk.max_total_notional
