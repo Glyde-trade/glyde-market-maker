@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.33]
+
+- An order the venue shows resting leaves the in-flight list (GLYDE-369). Before, an order that
+  rested and later filled stayed in flight until a reconnect and counted as exposure on its side
+  (13 phantom orders on prod, 1 Dec 10:50). The dashboard's quotes add the bot's resting
+  orders, never anyone else's.
+
 ## [0.7.32]
 
 - A planned read rotation that interrupts a quote refresh no longer wedges the market

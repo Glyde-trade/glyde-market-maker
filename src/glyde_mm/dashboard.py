@@ -15,7 +15,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from .config import Config
-from .models import OpenOrder, OrderRequest
+from .models import OpenOrder, OrderRequest, is_bot_order
 from .paper import PaperExchange
 from .risk import RiskGuard
 
@@ -88,7 +88,10 @@ class SnapshotPublisher:
 
     async def publish(self, guard: RiskGuard, *, paper: PaperExchange | None = None) -> None:
         account = guard.account_state
-        orders: Sequence[OrderRequest | OpenOrder] = list(guard.pending.values())
+        orders: Sequence[OrderRequest | OpenOrder] = [
+            *guard.pending.values(),
+            *(row for row in guard.open_orders if is_bot_order(row.client_order_id)),
+        ]
         baseline = guard._equity_start
         if paper is not None:
             account = await paper.account()

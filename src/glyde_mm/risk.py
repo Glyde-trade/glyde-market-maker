@@ -516,6 +516,10 @@ class RiskGuard:
 
     def set_open_orders(self, orders: Sequence[OpenOrder | OrderRequest]) -> None:
         self.open_orders = list(orders)
+        # A reservation the venue shows resting is an open order now; kept, a later fill
+        # would leave it counted as exposure until a reconnect (GLYDE-369).
+        for order in self.open_orders:
+            self.pending.pop(order.client_order_id or "", None)
 
     def has_market_exposure(self, symbol: str) -> bool:
         if self.account_state is None:
