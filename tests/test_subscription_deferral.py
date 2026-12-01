@@ -294,7 +294,7 @@ class BooksOnlySocket(MarketSocket):
             self.queue.put_nowait({"channel": "pong"})
             return
         self.subscriptions.append(frame["subscription"])
-        if len(self.subscriptions) == 6:
+        if len(self.subscriptions) == 7:
             self.fixture.emit_book("BTC")
             self.fixture.emit_book("ETH")
 

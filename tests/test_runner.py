@@ -56,6 +56,7 @@ class Source:
                 "openOrders",
                 "orderUpdates",
                 "userFills",
+                "glydeLiveness",
             }
             for row in batch("mm-book-0", {"l2Book": frame["data"]}):
                 yield row

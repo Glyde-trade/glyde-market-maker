@@ -39,6 +39,9 @@ from .runlog import FAULT_REASON
 from .transport import JsonObject, MarketClient
 
 OWNER_CHANNELS = ("clearinghouseState", "openOrders", "orderUpdates", "userFills")
+# gmm#185: Glyde sends glydeLiveness about every 2 s while the owner stream is quiet, so an
+# owner stream with neither its frames nor liveness for this long has stalled.
+LIVENESS_SILENCE_SECONDS = 6.0
 # HL reports many terminal statuses (marginCanceled, reduceOnlyRejected, ...) plus Glyde's
 # internalCancel; anything outside these families still fails closed.
 LIVE_ORDER_STATUSES = frozenset({"open", "triggered", "pending"})
@@ -193,6 +196,11 @@ class LiveStateClient:
         # The frame being validated, so a rejection can name its channel and sequence.
         self._frame: dict[str, object] = {}
         self._skipped_orders: set[str] = set()
+        # Last owner frame or glydeLiveness frame, the latest owner cursor received, and
+        # whether the last liveness frame showed an owner change Glyde had not yet evaluated.
+        self._heard_at: float | None = None
+        self._owner_seen: tuple[int, int] | None = None
+        self._owner_behind = False
 
     def _skip_foreign_order(self, row: object) -> None:
         key = repr(row.get("oid")) if isinstance(row, dict) else repr(row)
@@ -226,6 +234,7 @@ class LiveStateClient:
             }
             for channel in OWNER_CHANNELS
         )
+        subscriptions.append({"type": "glydeLiveness"})
         return subscriptions
 
     def invalidate(self, reason: str | OneApiError, *, disconnected: bool = False) -> None:
@@ -274,6 +283,13 @@ class LiveStateClient:
         ):
             self.invalidate("stale live account stream", disconnected=True)
             raise StreamDisconnected("stale live account stream")
+        if (
+            self._account is not None
+            and self._heard_at is not None
+            and now - self._heard_at > LIVENESS_SILENCE_SECONDS
+        ):
+            self.invalidate("silent owner stream", disconnected=True)
+            raise StreamDisconnected("silent owner stream")
 
     async def _current(self) -> None:
         async with asyncio.timeout(2):
@@ -477,6 +493,9 @@ class LiveStateClient:
             refusal = subscription_refusal(frame)
             if isinstance(refusal, SubscriptionDeferred):
                 raise refusal
+        if channel == "glydeLiveness":
+            self._liveness(frame.get("data"))
+            return
         if channel == "glydeSafety":
             # An engine halt or unsafe source: pull quotes and resubscribe until a safe snapshot.
             raise SubscriptionDeferred("ENGINE_NOT_READY", ENGINE_HALT_RETRY_SECONDS)
@@ -536,6 +555,9 @@ class LiveStateClient:
         if set(cursor) != {"command", "transaction"}:
             raise OneApiError("mixed stream cursor domain")
         cut = (counter(cursor["command"]), counter(cursor["transaction"]))
+        if owner_group:
+            self._heard_at = time.monotonic()
+            self._owner_seen = max(self._owner_seen or cut, cut)
         previous = self._groups.get(group)
         installed = self._account is not None if owner_group else previous is not None
         if previous is not None and installed:
@@ -598,6 +620,49 @@ class LiveStateClient:
             ):
                 raise OneApiError("duplicate or reordered live batch part")
             parts.append(frame)
+
+    def _liveness(self, data: object) -> None:
+        """Apply gmm#185's resync rules; a covered quiet stream counts as a fresh account."""
+
+        def cut(value: object) -> tuple[int, int]:
+            if not isinstance(value, dict) or set(value) != {"command", "transaction"}:
+                raise OneApiError("invalid liveness frame")
+            return counter(value["command"]), counter(value["transaction"])
+
+        if not isinstance(data, dict) or not {
+            "committed",
+            "evaluated",
+            "owner",
+            "published",
+        } <= set(data):
+            raise OneApiError("invalid liveness frame")
+        try:
+            cut(data["committed"])
+            evaluated = cut(data["evaluated"])
+            owner = None if data["owner"] is None else cut(data["owner"])
+            published = None if data["published"] is None else cut(data["published"])
+        except ValueError:
+            raise OneApiError("invalid liveness frame") from None
+        now = time.monotonic()
+        self._heard_at = now
+        installed = self._groups.get("mm-owner")
+        if self._account is None or installed is None or "mm-owner" in self._pending:
+            self._owner_behind = False
+            return
+        applied = (
+            counter(installed["cursor"]["command"]),
+            counter(installed["cursor"]["transaction"]),
+        )
+        if published is not None and published > (self._owner_seen or applied):
+            raise StreamDisconnected("owner publication lost")
+        behind = owner is not None and owner > evaluated
+        if behind and self._owner_behind:
+            raise StreamDisconnected("owner stream behind its engine")
+        self._owner_behind = behind
+        if not behind and evaluated >= applied and (owner is None or owner <= applied):
+            # Glyde evaluated this owner at or after the applied cut and found nothing newer.
+            self._account = replace(self._account, received_at=now)
+            self._account_time = time.time_ns() // 1_000_000
 
     def _commit_owner(self, frames: list[JsonObject], *, initial: bool) -> None:
         roots = {frame["channel"]: frame["data"] for frame in frames}
