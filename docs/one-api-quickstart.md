@@ -421,6 +421,51 @@ reconciliation; do not invent another order after a timeout. Batches are bounded
 to 16 orders and are not a promise of all-or-nothing business success. Stock HL
 funding/withdrawal/transfer helpers are not Glyde money authority.
 
+### Refusal codes
+
+Every refused status also carries a stable machine code in `response.data.codes`, one
+entry per `statuses` entry in the same order, `null` where that entry did not fail. An
+action refused whole (`{"status":"err",...}`) carries a top-level `code`. Stock HL SDKs
+ignore both. Branch on the code; the `error` text is for people and may change. Codes
+match `[A-Z][A-Z0-9_]{0,63}`, are never renamed, and new causes get new codes, so treat
+an unknown code as "log it and back off".
+
+```json
+{"status":"ok","response":{"type":"order","data":{
+  "statuses":[{"error":"Order must have minimum value of $10."},{"resting":{"oid":42}}],
+  "codes":["MIN_NOTIONAL",null]
+}}}
+```
+
+| Code | Cause | Typical bot response |
+| --- | --- | --- |
+| `POST_ONLY_WOULD_CROSS` | Post-only (ALO) order would match at once | Re-price behind the bbo in the text |
+| `MIN_NOTIONAL` / `MAX_NOTIONAL` | Order value under $10 / over the asset maximum | Resize |
+| `NOTIONAL_OUT_OF_BOUNDS`, `MAX_ORDER_SIZE` | Value or lot outside bounds | Resize or split |
+| `TICK_SIZE`, `INVALID_AMOUNT` | Price off the tick grid; size/price invalid | Fix the order |
+| `TOO_MANY_OPEN_ORDERS` | Account at its open-order maximum | Cancel first |
+| `INSUFFICIENT_MARGIN` | Not enough margin | Reduce size |
+| `REDUCE_ONLY_WOULD_INCREASE` | Reduce-only would grow the position | Drop or fix it |
+| `SELF_TRADE` | Would match your own resting order | Cancel or re-price |
+| `PRICE_OUT_OF_BAND` | Price outside the band around the market | Re-price |
+| `POST_ONLY_UNSUPPORTED`, `AMEND_REQUIRES_POST_ONLY`, `ORDER_NOT_AMENDABLE`, `TPSL_REFUSED` | Unsupported order shape or edit | Change the request |
+| `ORDER_NOT_FOUND` | Never placed, already canceled, or filled | Refresh open orders |
+| `DUPLICATE_ORDER`, `ACTION_EXPIRED`, `UNKNOWN_ASSET`, `INVALID_ACTION` | Request problem | Fix the request |
+| `IOC_NO_MATCH` | IOC found nothing to match | Re-price or retry |
+| `MARKET_DATA_UNAVAILABLE`, `POOL_REFRESHING`, `ADMISSION_BUSY`, `ENGINE_NOT_READY` | Transient engine state | Retry shortly with backoff |
+| `VENUE_REJECTED` | Hyperliquid rejected the order | Check; retry later |
+| `TRADING_HALTED` | Halted until an operator resumes | Stop quoting; poll `/v1/status` |
+| `TRADING_DISABLED_FUNDING` | Hourly funding settling for this account (closing orders still pass) | Retry after a few seconds |
+| `TRADING_DISABLED_RESTART` / `_RECONCILING` / `_MARKET_DATA` / `_ACCOUNT_REFRESH` | Engine restarting, reconciling, stale HL data, account refresh | Retry shortly |
+| `TRADING_DISABLED_OPERATOR` | Glyde operations paused trading | Retry later |
+| `TRADING_DISABLED_LIQUIDATION` | Account being liquidated | Stop until it completes |
+| `TRADING_DISABLED` | Unavailable for another cause | Retry shortly |
+| `ENGINE_CONSTRAINT` | Any other engine refusal; the text names it | Log; back off |
+| `ORDER_RATE_LIMITED` | Backend order rate limit (HTTP 429, with `retryAfter`) | Wait `retryAfter` seconds |
+
+Every `TRADING_DISABLED*` code shares that prefix: match the prefix to pause quoting and
+the full code to choose how long.
+
 For missing fields, unavailable histories, supported channel/action limits and
 the distinction between source support and runtime qualification, consult the
 [verification and compatibility gaps](#verification-and-compatibility-gaps). For a paper-first strategy and risk
