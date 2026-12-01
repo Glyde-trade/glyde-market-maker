@@ -1110,9 +1110,24 @@ class RiskManagedClient:
                 return results
             except RateLimited:
                 raise
-            except BaseException:
+            except BaseException as error:
                 await self._cancel_and_halt("cancel_outcome_unknown")
-                raise
+                if not self._proven_by_sweep(error):
+                    raise
+                # 1 Dec 04:28 (gmm#191): the halt sweep's history check closed every original
+                # and cleared the latch; the original unknown outcome is answered, not fatal.
+                return [
+                    CancelResult("already_closed", r.order_id, r.client_order_id) for r in orders
+                ]
+
+    def _proven_by_sweep(self, error: BaseException) -> bool:
+        """An unknown cancel outcome that the halt sweep then proved closed on the venue."""
+        unknown = isinstance(error, Exception) and not (
+            isinstance(error, RiskViolation) and str(error) != "cancel_outcome_unknown"
+        )
+        return (
+            unknown and self.guard.halted is None and not self.guard.execution_cancellations(None)
+        )
 
     def _rate_limited(self, error: RateLimited, count: int) -> None:
         """A rate refusal is a visible back-off, not a fault: say how long to wait."""
