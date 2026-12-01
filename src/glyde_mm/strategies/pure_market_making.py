@@ -48,6 +48,8 @@ class StrategyContext:
     min_notional: Decimal = ZERO
     clock: Callable[[], float] = monotonic
     quote_center: Callable[[Book], Decimal] | None = None
+    # Told once, in plain words, why a side of the book has no quote (GLYDE-438).
+    report: Callable[[str], object] | None = None
 
     def __post_init__(self) -> None:
         if not self.symbol:
@@ -331,6 +333,8 @@ class PureMarketMakingStrategy:
         # Per side, a price a new quote must stay strictly behind: a fill or a refused quote
         # there shows the venue's other side may already reach it before our book shows it.
         self._fences: dict[str, Decimal] = {}
+        self.unquoted: dict[str, str] = {}
+        self._reported: dict[str, str] = {}
         self._quote_after = 0.0
         self._placed_at: dict[str, float] = {}
         self._action_times: list[float] = []
@@ -363,7 +367,8 @@ class PureMarketMakingStrategy:
             if distance is not None:
                 shift = max(-ONE, min(ONE, distance)) * self.config.inventory_price_skew_bps
                 mid = mid * (ONE + shift / Decimal(10000))
-        orders = []
+        orders: list[OrderRequest] = []
+        reasons: dict[str, str] = {}
         for level in range(self.config.order_levels):
             amount = self.config.order_amount + self.config.order_level_amount * level
             for side, spread, ratio in (
@@ -371,12 +376,15 @@ class PureMarketMakingStrategy:
                 ("sell", self.config.ask_spread, ask_ratio),
             ):
                 if self.config.ping_pong_enabled and self._ping_pong_side not in (None, side):
+                    reasons.setdefault(side, "ping-pong waits for the other side")
                     continue
                 if side == "buy" and self.config.price_ceiling is not None:
                     if mid >= self.config.price_ceiling:
+                        reasons.setdefault(side, "price ceiling")
                         continue
                 if side == "sell" and self.config.price_floor is not None:
                     if mid <= self.config.price_floor:
+                        reasons.setdefault(side, "price floor")
                         continue
                 distance = max(
                     spread + level * self.config.order_level_spread,
@@ -388,22 +396,44 @@ class PureMarketMakingStrategy:
                     price = min(price, market_mid * (ONE - self.config.minimum_spread))
                 else:
                     price = max(price, market_mid * (ONE + self.config.minimum_spread))
+                if self.config.reference_source == "hyperliquid":
+                    # An external centre can sit through Glyde's book in a fast move; hold the
+                    # quote a tick inside it instead of dropping the side (GLYDE-438).
+                    tick = self.context.price_tick
+                    if side == "buy":
+                        price = min(price, book.asks[0].price - tick)
+                    else:
+                        price = max(price, book.bids[0].price + tick)
                 quantity = amount * ratio
+                if quantity <= ZERO:
+                    reasons.setdefault(side, "size skew at its limit")
+                    continue
                 # Skew shrinks a level Glyde accepts no further than its minimum (30 Nov 20:46:
                 # a short shrank the ask to $9.9 and every placement was refused).
-                if quantity > ZERO and quantized_order(self.context, side, price, amount):
+                if quantized_order(self.context, side, price, amount):
                     quantity = lifted_to_minimum(self.context, side, price, quantity)
                 order = quantized_order(self.context, side, price, quantity)
                 if order is not None:
                     order = self._behind_fence(order)
-                if order is not None:
-                    if self.config.reference_source == "hyperliquid" and (
-                        (side == "buy" and order.price >= book.asks[0].price)
-                        or (side == "sell" and order.price <= book.bids[0].price)
-                    ):
-                        continue
-                    orders.append(order)
+                if order is None:
+                    reasons.setdefault(side, "below Glyde's minimum order value")
+                    continue
+                orders.append(order)
+        quoted = {order.side for order in orders}
+        self.unquoted = {side: why for side, why in reasons.items() if side not in quoted}
         return tuple(orders)
+
+    def _report_unquoted(self) -> None:
+        """Say once per gap why a side of the book has no resting quote."""
+        resting = {order.side for order in self._active.values()}
+        for side, name in (("buy", "bid"), ("sell", "ask")):
+            reason = None if side in resting else self.unquoted.get(side)
+            if reason is None:
+                self._reported.pop(side, None)
+            elif self._reported.get(side) != reason:
+                self._reported[side] = reason
+                if self.context.report is not None:
+                    self.context.report(f"{self.context.symbol}: no {name} quoted: {reason}")
 
     def _fence(self, side: str, price: Decimal) -> None:
         fence = self._fences.get(side)
@@ -686,6 +716,9 @@ class PureMarketMakingStrategy:
             except BaseException:
                 self.blocked = True
                 raise
+            finally:
+                if not self.blocked:
+                    self._report_unquoted()
 
     def _forget_fills(self, oid: str) -> None:
         self._filled.pop(oid, None)
@@ -785,9 +818,10 @@ class PureMarketMakingStrategy:
         await self._cancel(stale)
         if self.blocked:
             return
-        await self._place(
-            wanted[: max(int(min(self._action_budget(), len(wanted))), 0)], now, generation
-        )
+        placeable = max(int(min(self._action_budget(), len(wanted))), 0)
+        for target in wanted[placeable:]:
+            self.unquoted.setdefault(target.side, "quote action budget for this minute is spent")
+        await self._place(wanted[:placeable], now, generation)
 
     def _wait_for_action_budget(self) -> None:
         if self._action_times:
@@ -829,6 +863,8 @@ class PureMarketMakingStrategy:
                 if self.config.filled_order_delay > 0:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             elif result.status == "rejected":
+                if result.error == "max_position":
+                    self.unquoted[order.side] = "max_position risk cap"
                 # The venue refused it (not the risk guard). Only a cross means its book is
                 # ahead of ours, often by more than a tick: each retry steps back a quote
                 # spread, doubling. Re-pricing can't clear any other refusal; it backs off.

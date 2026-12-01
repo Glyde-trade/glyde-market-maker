@@ -710,6 +710,7 @@ async def _run_session(
                         Decimal(1).scaleb(-precision[symbol]),
                         min_notional=minimum_notional[symbol],
                         quote_center=references[symbol].center if symbol in references else None,
+                        report=quote_gap_report,
                     )
                     strategy = strategy_factory(
                         market_config.strategy, context, market_config.strategy_config
@@ -767,6 +768,7 @@ async def _run_session(
                             quote_center=references[symbol].center
                             if symbol in references
                             else None,
+                            report=quote_gap_report,
                         )
                         strategies[symbol] = strategy_factory(
                             policy.strategy, context, policy.strategy_config
@@ -912,6 +914,9 @@ async def _run_session(
                             )
                         reported = now
                     await asyncio.sleep(0.25)
+
+            def quote_gap_report(line: str) -> None:
+                report(f"{config.mode.upper()} {line}")
 
             async def check_missed_closes(detector: MissedCloseDetector, now: float) -> None:
                 tracked: dict[str, float] = {}
