@@ -4,6 +4,16 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.36]
+
+- Glyde's per-cause signed-action refusal codes (GLYDE-341, live 1 Dec 17:30):
+  - `NONCE_REUSED`, `NONCE_TOO_LOW` and `ACTION_EXPIRED` back off briefly and sign again,
+    instead of ending the run.
+  - `SIGNATURE_INVALID`, `AGENT_UNKNOWN`, `AGENT_EXPIRED`, `AGENT_READ_ONLY`, `VAULT_UNKNOWN`
+    and `NONCE_OUT_OF_WINDOW` stop the run as before. The message names the code and says what
+    to fix: approve a new API wallet, or check the clock.
+  - Any other whole-action refusal names its code in the message.
+
 ## [0.7.35]
 
 - A live `glyde-mm preflight` fails unless Glyde's health reports READY, naming the state and

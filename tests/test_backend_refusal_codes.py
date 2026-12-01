@@ -6,7 +6,16 @@ import httpx
 import pytest
 from test_quote_resilience import config as live_config
 
-from glyde_mm.client import EngineUnavailable, OneApiClient, OneApiHTTPError, OutcomeUnknown
+from glyde_mm import cli
+from glyde_mm.client import (
+    ActionRefused,
+    EngineUnavailable,
+    OneApiClient,
+    OneApiHTTPError,
+    OutcomeUnknown,
+    RateLimited,
+    SigningRefused,
+)
 
 ORDER = {"type": "order", "orders": [], "grouping": "na"}
 
@@ -74,3 +83,35 @@ async def test_info_refusal_reads_the_backend_code_field():
         with pytest.raises(OneApiHTTPError) as refused:
             await OneApiClient(live_config(), http_client=http).open_orders()
     assert refused.value.reason_code == "PROJECTION_UNAVAILABLE"
+
+
+# GLYDE-341 (live 1 Dec 17:30): a refused signed action names the check that failed.
+@pytest.mark.parametrize("code", ["NONCE_REUSED", "NONCE_TOO_LOW", "ACTION_EXPIRED"])
+def test_a_stale_signature_backs_off_and_signs_again(code):
+    with pytest.raises(RateLimited) as refused:
+        OneApiClient._statuses(refusal("Glyde: refused", code), 1)
+    assert code in str(refusal_error := refused.value) and refusal_error.retry_after == 0
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["SIGNATURE_INVALID", "AGENT_UNKNOWN", "AGENT_EXPIRED", "AGENT_READ_ONLY", "VAULT_UNKNOWN"],
+)
+def test_a_key_or_approval_refusal_stops_with_a_plain_next_step(code):
+    with pytest.raises(SigningRefused) as refused:
+        OneApiClient._statuses(refusal("Glyde: refused", code), 1)
+    assert not isinstance(refused.value, RateLimited) and code in str(refused.value)
+    assert "API wallet" in cli.risk_stop_hint(refused.value)
+
+
+def test_a_nonce_window_refusal_stops_and_points_at_the_clock():
+    with pytest.raises(SigningRefused) as refused:
+        OneApiClient._statuses(refusal("Glyde: refused", "NONCE_OUT_OF_WINDOW"), 1)
+    assert "clock" in cli.risk_stop_hint(refused.value)
+
+
+def test_other_signed_action_refusals_keep_their_code():
+    with pytest.raises(ActionRefused) as refused:
+        OneApiClient._statuses(refusal("Glyde: refused", "SIGNED_ACTION_REFUSED"), 1)
+    assert "SIGNED_ACTION_REFUSED" in str(refused.value)
+    assert not isinstance(refused.value, (RateLimited, SigningRefused))
