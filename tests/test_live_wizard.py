@@ -394,6 +394,7 @@ async def test_real_fake_client_paper_then_signed_live_and_timer_cleanup(tmp_pat
         "openOrders",
         "orderUpdates",
         "userFills",
+        "glydeLiveness",
     }
     assert not fake.info({"type": "openOrders", "user": fake.user})
     result = report(tmp_path)

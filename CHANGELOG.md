@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.25]
+
+- The owner stream subscribes to Glyde's `glydeLiveness` (gmm#185) and resyncs at once when:
+  neither an owner frame nor a liveness frame arrived for 6 s; `owner` is ahead of `evaluated`
+  on two frames in a row; or `published` is ahead of the last owner cursor received. A
+  liveness frame that shows Glyde evaluated the owner at or after the applied cut, with no
+  newer change, keeps a quiet account current instead of waiting out the 10 s account age.
+
 ## [0.7.24]
 
 - A live stop while Glyde's health is not READY sends no cancels. Every owned resting or

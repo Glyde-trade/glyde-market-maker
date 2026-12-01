@@ -29,7 +29,7 @@ class MarketSocket(Socket):
             self.queue.put_nowait({"channel": "pong"})
             return
         self.subscriptions.append(frame["subscription"])
-        if len(self.subscriptions) == 6:
+        if len(self.subscriptions) == 7:
             self.fixture.emit_book("BTC")
             self.fixture.emit_book("ETH")
             self.fixture.emit_owner()
@@ -191,7 +191,7 @@ async def test_one_live_ws_stale_market_retires_other_keeps_quoting_and_recovers
         assert "LIVE BTC: quoting resumed" in messages
     assert injected == bool(expire_during)
     assert wire.connections == 1 and recovered.is_set()
-    assert len(wire.socket.subscriptions) == 6
+    assert len(wire.socket.subscriptions) == 7
     assert wire.ledger.info({"type": "openOrders", "user": OWNER}) == []
     assert Counter(row["type"] for row in wire.requests if "type" in row) == {
         "meta": 1,

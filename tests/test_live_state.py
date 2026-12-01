@@ -92,6 +92,7 @@ async def test_real_client_fake_ws_account_reads_never_poll_and_do_not_restamp(m
             "userFills",
             "openOrders",
             "clearinghouseState",
+            "glydeLiveness",
         }
     finally:
         await finish(http, state, stream)

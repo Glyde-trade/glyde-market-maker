@@ -29,7 +29,7 @@ class Socket:
             self.queue.put_nowait({"channel": "pong"})
             return
         self.subscriptions.append(frame["subscription"])
-        if len(self.subscriptions) == 5:
+        if len(self.subscriptions) == 6:
             self.fixture.emit_book()
             self.fixture.emit_owner()
 
