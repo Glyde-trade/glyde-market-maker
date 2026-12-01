@@ -70,6 +70,14 @@ class RateLimited(ActionRefused):
         self.retry_after = retry_after
 
 
+class SigningRefused(ActionRefused):
+    """Glyde refused a signed action over its key, agent approval or nonce source: stop."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class EngineUnavailable(ActionRefused):
     """Glyde refused an exchange action because its engine is halted or not ready."""
 
@@ -151,6 +159,18 @@ TRANSIENT_REFUSALS = frozenset(
 )
 _TRADING_DISABLED = "TRADING_DISABLED"
 _OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
+# GLYDE-341: a stale signature is fixed by signing again; the others need an operator.
+STALE_SIGNATURE = frozenset({"NONCE_REUSED", "NONCE_TOO_LOW", "ACTION_EXPIRED"})
+SIGNING_FAULTS = frozenset(
+    {
+        "SIGNATURE_INVALID",
+        "AGENT_UNKNOWN",
+        "AGENT_EXPIRED",
+        "AGENT_READ_ONLY",
+        "VAULT_UNKNOWN",
+        "NONCE_OUT_OF_WINDOW",
+    }
+)
 _ENGINE_UNAVAILABLE_TEXT = "trading is unavailable"
 _RATE_LIMITED_TEXT = re.compile(r"rate.?limit|too many requests|budget", re.IGNORECASE)
 RATE_LIMIT_RETRY_MAX_SECONDS = 300.0
@@ -768,13 +788,19 @@ class OneApiClient:
                 isinstance(refusal, str) and _ENGINE_UNAVAILABLE_TEXT in refusal.lower()
             ):
                 raise EngineUnavailable("exchange refused the action: engine unavailable")
+            code = reason_code(result.get("code"))
+            if code in STALE_SIGNATURE:
+                raise RateLimited(f"exchange refused the action ({code}): sign again")
+            if code in SIGNING_FAULTS:
+                raise SigningRefused(f"exchange refused the action ({code})", code)
             if isinstance(refusal, str) and _RATE_LIMITED_TEXT.search(refusal):
                 raise RateLimited(
                     "exchange refused the action: rate limited",
                     _rate_limit_seconds(result.get("retryAfter")),
                 )
+            named = f" ({code})" if code else ""
             # Glyde's refusal texts are short constants; anything else stays generic.
-            raise ActionRefused(f"exchange refused the action{refusal_text(refusal)}")
+            raise ActionRefused(f"exchange refused the action{named}{refusal_text(refusal)}")
         try:
             statuses = result["response"]["data"]["statuses"]
             if not isinstance(statuses, list) or len(statuses) != count:

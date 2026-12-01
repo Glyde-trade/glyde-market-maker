@@ -112,6 +112,7 @@ opening a duplicate. With Claude Code, just ask it to report the bug (the `glyde
 | `FIX ... max_order_notional` | The biggest level is over the per-order cap at today's price. Raise `risk.max_order_notional` |
 | `FIX: Your Glyde account has no funds` | Deposit at least 5 USDC (native USDC on Arbitrum, the app's minimum); the preset table at the top shows each preset's resting size |
 | `FIX: Glyde is not ready for trading` | Glyde's engine is halted or recovering. Wait until https://api.glyde.trade/v1/health reports `READY`, then run `start.sh` again; the bot sweeps any orders it left resting |
+| `Unable to run: SigningRefused: exchange refused the action (AGENT_EXPIRED)` (or `AGENT_UNKNOWN`, `AGENT_READ_ONLY`, `SIGNATURE_INVALID`, `VAULT_UNKNOWN`) | Glyde no longer accepts your API wallet. Approve a new one in the app, put its key in your bot's env file, then run `start.sh` again. `NONCE_OUT_OF_WINDOW` means this machine's clock is off: turn on network time |
 | Key or account errors | Check the owner and vault addresses, and that the API wallet is approved and not expired |
 | `PROJECTION_UNAVAILABLE` / `ENGINE_NOT_READY` | Glyde is down for the moment. Try again in a few minutes |
 

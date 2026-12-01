@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import TypedDict
 
-from .client import OneApiError
+from .client import OneApiError, SigningRefused
 from .config import Config, load_config, write_config
 from .market_preflight import MarketPreflightRequired
 from .paper_result import PaperResult
@@ -386,6 +386,13 @@ def risk_stop_hint(error: BaseException) -> str:
         from .market_preflight import UNFUNDED
 
         return f"\n{UNFUNDED}"
+    if isinstance(error, SigningRefused):
+        if error.code == "NONCE_OUT_OF_WINDOW":
+            return "\nGlyde refused the nonce as out of range: check this machine's clock (NTP)."
+        return (
+            "\nGlyde refused the API wallet's signature or approval. Approve a new API wallet "
+            "for this account in the app, put its key in your bot's env file, then start again."
+        )
     return ""
 
 
