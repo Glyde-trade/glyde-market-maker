@@ -104,6 +104,26 @@ def test_signed_perpetual_inventory_skew_saturates_and_targets_flat():
     ]
 
 
+def test_inventory_price_skew_moves_quotes_away_from_the_side_growing_the_position():
+    # A short at half its skew range lifts both quotes by half the skew: the ask moves away from
+    # rallies and the bid toward the market, so inventory heads back to target (1 Dec 2026).
+    client, s = setup(inventory_price_skew_bps=D(100))
+    prices = lambda position: [  # noqa: E731
+        (o.side, o.price)
+        for o in s.quotes(book(), replace(client.current, positions={"BTC": D(position)}))
+    ]
+    assert prices(0) == [("buy", D(99)), ("sell", D(102))]
+    assert prices(-1) == [("buy", D("99.49")), ("sell", D("102.51"))]
+    assert prices(1) == [("buy", D("98.50")), ("sell", D("101.49"))]
+    assert prices(-5) == prices(-2)  # Saturates at the full range.
+    # A skew past the spread never brings a quote inside minimum_spread of the real mid, which
+    # would cancel and re-place it on every tick.
+    client, s = setup(inventory_price_skew_bps=D(200), minimum_spread=D("0.005"))
+    short = s.quotes(book(), replace(client.current, positions={"BTC": D(-1)}))
+    assert [(o.side, o.price) for o in short] == [("buy", D("99.50")), ("sell", D("103.02"))]
+    assert not any(s._order_must_go(order, D(100)) for order in short)
+
+
 def test_side_bands_minimum_spread_and_small_order_refusal():
     c, high = setup(price_ceiling=D(100))
     assert [q.side for q in high.quotes(book(), c.current)] == ["sell"]
@@ -126,6 +146,8 @@ def test_side_bands_minimum_spread_and_small_order_refusal():
         {"hanging_orders_enabled": True},
         {"inventory_target_position": D("Infinity")},
         {"price_floor": D(2), "price_ceiling": D(1)},
+        {"inventory_price_skew_bps": D(-1)},
+        {"inventory_price_skew_bps": D(1001)},
     ],
 )
 def test_bad_configuration_refuses(options):

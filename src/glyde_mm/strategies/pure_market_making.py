@@ -94,6 +94,7 @@ class PureMarketMakingConfig:
     inventory_target_position: Decimal = ZERO
     inventory_target_base_ratio: Decimal | None = None
     inventory_range_multiplier: Decimal = ONE
+    inventory_price_skew_bps: Decimal = ZERO
     minimum_spread: Decimal = ZERO
     price_ceiling: Decimal | None = None
     price_floor: Decimal | None = None
@@ -134,6 +135,9 @@ class PureMarketMakingConfig:
             raise ValueError("max_quote_actions_per_minute must be an integer in 1..6000")
         if self.reference_source not in {"glyde", "hyperliquid"}:
             raise ValueError("reference_source must be glyde or hyperliquid")
+        require_decimal(self.inventory_price_skew_bps, "inventory_price_skew_bps")
+        if self.inventory_price_skew_bps > 1000:
+            raise ValueError("inventory_price_skew_bps must be within 0..1000")
         require_decimal(self.reference_skew_bps, "reference_skew_bps", minimum=Decimal("-1000"))
         if self.reference_skew_bps > 1000:
             raise ValueError("reference_skew_bps must be within -1000..1000")
@@ -236,10 +240,26 @@ def inventory_ratios(
     mid: Decimal | None = None,
 ) -> tuple[Decimal, Decimal]:
     """Hummingbot's linear size skew, adapted to a signed perpetual position target."""
+    if not config.inventory_skew_enabled:
+        inventory_distance(position, config, equity=equity, mid=mid)  # Validates the position.
+        return ONE, ONE
+    distance = inventory_distance(position, config, equity=equity, mid=mid)
+    if distance is None:
+        return ZERO, ZERO
+    bid = max(ZERO, min(TWO, ONE + distance))
+    return bid, TWO - bid
+
+
+def inventory_distance(
+    position: Decimal,
+    config: PureMarketMakingConfig,
+    *,
+    equity: Decimal | None = None,
+    mid: Decimal | None = None,
+) -> Decimal | None:
+    """How far below target the position sits, in skew ranges (positive when short of it)."""
     if not isinstance(position, Decimal) or not position.is_finite():
         raise ValueError("position must be a finite signed Decimal")
-    if not config.inventory_skew_enabled:
-        return ONE, ONE
     total_size = TWO * sum(
         (
             config.order_amount + config.order_level_amount * level
@@ -251,13 +271,11 @@ def inventory_ratios(
     width = total_size * config.inventory_range_multiplier
     if config.inventory_target_base_ratio is not None:
         if equity is None or mid is None or not equity.is_finite() or equity <= ZERO or mid <= ZERO:
-            return ZERO, ZERO
+            return None
         # Perpetual inventory is signed position value / equity, not a spot balance ratio.
         target = equity * config.inventory_target_base_ratio / mid
         width = min(width, equity / (TWO * mid))
-    distance = (target - position) / width
-    bid = max(ZERO, min(TWO, ONE + distance))
-    return bid, TWO - bid
+    return (target - position) / width
 
 
 def quantized_order(
@@ -334,9 +352,17 @@ class PureMarketMakingStrategy:
             return ()
         mid = self._quote_mid(book)
         assert mid is not None
+        position, market_mid = account.positions.get(book.symbol, ZERO), mid
         bid_ratio, ask_ratio = inventory_ratios(
-            account.positions.get(book.symbol, ZERO), self.config, equity=account.equity, mid=mid
+            position, self.config, equity=account.equity, mid=mid
         )
+        if self.config.inventory_price_skew_bps:
+            # Size skew alone stops at Glyde's minimum order; moving both quotes away from the
+            # side growing the position keeps a short's ask out of a rally's reach (1 Dec 2026).
+            distance = inventory_distance(position, self.config, equity=account.equity, mid=mid)
+            if distance is not None:
+                shift = max(-ONE, min(ONE, distance)) * self.config.inventory_price_skew_bps
+                mid = mid * (ONE + shift / Decimal(10000))
         orders = []
         for level in range(self.config.order_levels):
             amount = self.config.order_amount + self.config.order_level_amount * level
@@ -357,6 +383,11 @@ class PureMarketMakingStrategy:
                     self.config.minimum_spread,
                 )
                 price = mid * (ONE - distance if side == "buy" else ONE + distance)
+                # The price skew may not bring a quote inside minimum_spread of the real mid.
+                if side == "buy":
+                    price = min(price, market_mid * (ONE - self.config.minimum_spread))
+                else:
+                    price = max(price, market_mid * (ONE + self.config.minimum_spread))
                 quantity = amount * ratio
                 # Skew shrinks a level Glyde accepts no further than its minimum (30 Nov 20:46:
                 # a short shrank the ask to $9.9 and every placement was refused).

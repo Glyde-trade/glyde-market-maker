@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.34]
+
+- `inventory_price_skew_bps` (pure market making, default 0) moves both quotes away from the
+  side growing the position, linearly to that many basis points at a full-range position, and
+  never inside `minimum_spread` of the real mid. Size skew alone stops at Glyde's minimum order,
+  so a short's ask stayed in reach of every rally (prod, 1 Dec).
+
 ## [0.7.33]
 
 - An order the venue shows resting leaves the in-flight list (GLYDE-369). Before, an order that
