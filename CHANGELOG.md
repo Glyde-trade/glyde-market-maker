@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.32]
+
+- A planned read rotation that interrupts a quote refresh no longer wedges the market
+  (GLYDE-367, prod 1 Dec 11:08): the interrupted strategy is blocked, so the rotation now
+  takes the full reconcile and starts a fresh one instead of adopting it. Before, the market
+  sat unquoted with no error until a restart.
+
 ## [0.7.31]
 
 - Glyde's backend refusal codes (GLYDE-335, live 1 Dec 10:19) decide whether a signed action

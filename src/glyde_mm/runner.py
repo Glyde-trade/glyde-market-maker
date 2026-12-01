@@ -995,6 +995,9 @@ async def _run_session(
                 """
                 if live is None or not strategies or set(strategies) != set(selected):
                     return False
+                if any(getattr(strategy, "blocked", False) for strategy in strategies.values()):
+                    # GLYDE-367: a rotation that interrupted a refresh leaves it blocked for good.
+                    return False
                 expected: set[str] = set()
                 for strategy in strategies.values():
                     active = getattr(strategy, "_active", None)
