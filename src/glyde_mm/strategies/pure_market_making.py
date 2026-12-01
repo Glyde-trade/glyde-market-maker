@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from time import monotonic
 
-from glyde_mm.client import RateLimited
+from glyde_mm.client import RateLimited, retry_shortly
 from glyde_mm.models import (
     Account,
     Book,
@@ -781,7 +781,7 @@ class PureMarketMakingStrategy:
                 raise RuntimeError("order outcome unavailable")
         else:
             results = []
-        immediate_fill = refused = crossed = False
+        immediate_fill = refused = crossed = transient = False
         for order, result in zip(orders, results, strict=True):
             if result.client_order_id not in (None, order.client_order_id):
                 raise RuntimeError("order identity mismatch")
@@ -804,6 +804,7 @@ class PureMarketMakingStrategy:
                 if (result.error or "").startswith("order refused"):
                     self._retry_refused = refused = True
                     if not would_cross(result):
+                        transient = transient or retry_shortly(result.code)
                         continue
                     crossed = True
                     spread = (
@@ -830,7 +831,9 @@ class PureMarketMakingStrategy:
             self._refused_streak += 1
             delay = min(
                 REFUSED_RETRY_SECONDS * 2 ** (self._refused_streak - 1),
-                REFUSED_RETRY_MAX_SECONDS if crossed else float(self.config.order_refresh_time),
+                REFUSED_RETRY_MAX_SECONDS
+                if crossed or transient
+                else float(self.config.order_refresh_time),
                 self.config.order_refresh_time,
             )
             self._throttled_until = max(self._throttled_until, self.context.clock() + delay)

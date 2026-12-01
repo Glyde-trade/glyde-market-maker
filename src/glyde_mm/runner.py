@@ -274,7 +274,7 @@ async def _resolve_cancel_latch(
                 return
             if venue_shows_open(latched, await source.open_orders()):
                 report(
-                    "LIVE: cancel_outcome_unknown names an original that still rests; "
+                    f"LIVE: {guard.halted} names an original that still rests; "
                     "the startup sweep cancels it"
                 )
                 return
@@ -284,12 +284,10 @@ async def _resolve_cancel_latch(
             why = "order history lacks proof for an original"
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            report(f"LIVE: cancel_outcome_unknown kept past the {window:g}s window; {why}")
+            report(f"LIVE: {guard.halted} kept past the {window:g}s window; {why}")
             return
         if not reported:
-            report(
-                f"LIVE: cancel_outcome_unknown unresolved ({why}); retrying for up to {window:g}s"
-            )
+            report(f"LIVE: {guard.halted} unresolved ({why}); retrying for up to {window:g}s")
             reported = True
         if await _stopped_within(stop, min(delay, remaining)):
             return
