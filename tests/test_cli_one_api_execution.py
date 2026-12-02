@@ -267,7 +267,8 @@ def test_paper_cli_risk_refusal_never_places_simulated_or_real_orders(monkeypatc
 def test_live_cli_signs_places_and_cancels_through_actual_one_api(monkeypatch, tmp_path):
     result, fake, actions, _, papers = exercise_cli(monkeypatch, tmp_path, command="run")
     assert result == 0 and papers == []
-    assert [row["action"]["type"] for row in actions] == ["order", "cancel", "cancel"]
+    # Both quotes go out in one batched cancel (gmm#217).
+    assert [row["action"]["type"] for row in actions] == ["order", "cancel"]
     orders = actions[0]["action"]["orders"]
     assert [(row["b"], row["p"], row["s"]) for row in orders] == [
         (True, "99.8", "0.1"),
@@ -276,7 +277,7 @@ def test_live_cli_signs_places_and_cancels_through_actual_one_api(monkeypatch, t
     assert len({row["c"] for row in orders}) == 2
     nonces = [row["nonce"] for row in actions]
     assert nonces == sorted(set(nonces))
-    cancellations = [row["action"]["cancels"][0]["o"] for row in actions[1:]]
+    cancellations = [row["o"] for row in actions[1]["action"]["cancels"]]
     assert len(set(cancellations)) == 2
     assert fake.info({"type": "openOrders", "user": OWNER}) == []
     assert fake.info({"type": "userFills", "user": OWNER}) == []
