@@ -308,6 +308,7 @@ Together with the five execution keys, this is every `PureMarketMakingConfig` ke
 | `inventory_target_base_ratio` | null | Optional 0–1 signed-position-value/equity target; only effective with skew; cannot combine with a nonzero position target. |
 | `inventory_range_multiplier` | `1` | Positive multiplier on two-sided ladder quantity; ratio mode also caps range at half equity/reference price. |
 | `inventory_price_skew_bps` | `0` | 0..1000 basis points. Moves both quotes away from the side growing the position, linearly to this many basis points at a full-range position; never inside `minimum_spread` of the real mid. |
+| `quiet_before_hour_seconds`, `quiet_after_hour_seconds` | `0` | 0..600 seconds. Around each UTC hour, hold the resting quotes and place or cancel nothing. Set them to 10 and 5 to avoid Glyde's hourly funding cut. |
 | `price_ceiling` | null | Positive quote-reference ceiling; suppress bids at/above it. |
 | `price_floor` | null | Positive quote-reference floor; suppress asks at/below it; must be below ceiling. |
 | `ping_pong_enabled` | false | Streaming paper only: alternate the eligible side on identified tracked fills; live/book-only replay refuse. |

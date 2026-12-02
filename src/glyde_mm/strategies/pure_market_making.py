@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from time import monotonic
+from time import time as wall_time
 
 from glyde_mm.client import RateLimited, retry_shortly
 from glyde_mm.models import (
@@ -112,8 +113,20 @@ class PureMarketMakingConfig:
     # Cap on order entries placed plus cancelled per rolling minute by refreshes; None is no cap.
     # Live runs that leave it unset get DEFAULT_QUOTE_ACTIONS_PER_MINUTE (see runner).
     max_quote_actions_per_minute: int | None = None
+    # Seconds before and after each UTC hour in which refreshes place and cancel nothing and the
+    # resting quotes are held (2 Dec: an order straddling the funding cut latched Glyde).
+    quiet_before_hour_seconds: float = 0.0
+    quiet_after_hour_seconds: float = 0.0
 
     def __post_init__(self) -> None:
+        for name in ("quiet_before_hour_seconds", "quiet_after_hour_seconds"):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int | float)
+                or not 0 <= value <= 600
+            ):
+                raise ValueError(f"{name} must be seconds in 0..600")
         validate_refresh_settings(self.refresh_tolerance_pct, self.max_order_age)
         validate_refresh_settings(self.order_refresh_tolerance_pct, self.max_order_age)
         if self.refresh_tolerance_pct is not None and self.order_refresh_tolerance_pct is not None:
@@ -683,6 +696,8 @@ class PureMarketMakingStrategy:
             ):
                 return
             try:
+                if self._in_hourly_quiet():
+                    return
                 if self.context.clock() < self._throttled_until:
                     return
                 if self.context.clock() < self._quote_after:
@@ -745,6 +760,13 @@ class PureMarketMakingStrategy:
             finally:
                 if not self.blocked:
                     self._report_unquoted()
+
+    def _in_hourly_quiet(self) -> bool:
+        into_hour = wall_time() % 3600
+        return (
+            into_hour < self.config.quiet_after_hour_seconds
+            or 3600 - into_hour <= self.config.quiet_before_hour_seconds
+        )
 
     def _forget_fills(self, oid: str) -> None:
         self._filled.pop(oid, None)
@@ -854,6 +876,10 @@ class PureMarketMakingStrategy:
             self._throttled_until = max(self._throttled_until, self._action_times[0] + 60)
 
     async def _place(self, targets: list[OrderRequest], now: float, generation: int) -> None:
+        if targets and self._in_hourly_quiet():
+            # A refresh's awaits ran into the quiet window: place once it ends.
+            self._needs_refresh = True
+            return
         orders = [
             OrderRequest(
                 order.symbol,

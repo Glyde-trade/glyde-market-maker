@@ -4,6 +4,12 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.45]
+
+- New `quiet_before_hour_seconds` and `quiet_after_hour_seconds` strategy settings. Around each UTC
+  hour the bot holds its resting quotes and places or cancels nothing. On 2 Dec a batch signed just
+  before 13:00 and submitted after it latched Glyde's engine; until Glyde's fix is live, 10 and 5
+  keep the bot clear of the funding cut.
 ## [0.7.44]
 
 - A live run no longer drops with `live stream baseline or predecessor missing` at the hourly

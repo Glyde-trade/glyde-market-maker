@@ -676,3 +676,27 @@ async def test_a_fill_already_applied_or_an_own_cancel_closes_quietly_and_once()
     s.on_order_closed("unknown", "canceled")
     await s.on_tick(2)
     assert lines == [] and len(c.calls) == 2
+
+
+async def test_hourly_quiet_window_holds_quotes_and_places_nothing(monkeypatch):
+    # 2 Dec 13:00: a batch authorized at :59:59.8 and submitted after the hour latched Glyde.
+    import glyde_mm.strategies.pure_market_making as pmm
+
+    hour = 3600 * 5
+    c, s = setup(order_refresh_time=10, quiet_before_hour_seconds=10, quiet_after_hour_seconds=5)
+    await s.on_book(book())
+    for wall, tick, expected in (
+        (hour - 30, 0, ["place"]),
+        (hour - 5, 20, ["place"]),
+        (hour + 3, 21, ["place"]),
+        (hour + 6, 22, ["place", "cancel", "place"]),
+    ):
+        monkeypatch.setattr(pmm, "wall_time", lambda wall=wall: float(wall))
+        await s.on_tick(tick)
+        assert [name for name, _ in c.calls] == expected
+
+
+@pytest.mark.parametrize("seconds", [-1, 601, True])
+def test_hourly_quiet_window_refuses_bad_seconds(seconds):
+    with pytest.raises(ValueError, match="quiet"):
+        PureMarketMakingConfig(quiet_before_hour_seconds=seconds)
