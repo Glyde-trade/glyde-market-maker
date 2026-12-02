@@ -232,6 +232,29 @@ finally:
     info.session.close()
 ```
 
+Which reads need the key:
+
+- `clearinghouseState`, `openOrders`, `frontendOpenOrders`, `orderStatus`,
+  `userFees` and `userRateLimit` answer by address without a key, as on HL.
+- `userFills`, `userFillsByTime`, `userFunding`, `userNonFundingLedgerUpdates`
+  and `historicalOrders` are owner-only: without the owner's
+  `X-Glyde-API-Key` they return HTTP 401, for every request shape. HL serves
+  these by address.
+
+A body Glyde cannot read (unknown `type`, missing or malformed `user`, a missing
+`startTime` where HL requires one) returns HTTP 422 with
+`{"status":"err","response":"Glyde: malformed request: <field>","code":"INVALID_ACTION"}`,
+before any key check, as HL returns 422. Fields HL does not know are ignored, and
+a window that ends before it starts returns `[]`.
+
+Numbers are HL-formatted decimal strings: `"57000.0"`, `"1.0"`, and `triggerPx`
+`"0.0"` on an order with no trigger. Compare prices as numbers anyway.
+
+`userRateLimit` reports Glyde's real limit, which is per IP, not HL's per-address
+budget: `nRequestsCap` is 1,200 INFO requests per minute per IP and
+`nRequestsUsed` is always 0. Back off on HTTP 429 and its `Retry-After` instead
+of computing headroom from those fields.
+
 `userFills` requires a qualified complete history source. A refusal means
 unavailable coverage; do not turn it into an empty fill history. HTTP account
 and order calls are independently captured reads, not one atomic trading cut.
@@ -534,6 +557,12 @@ private fill history, reconnect recovery or venue settlement.
 | Perpetual universe | Native supported assets only; no general HL/HIP-3 account or market proxy. |
 | Spot | Empty catalogue is bootstrap compatibility, not spot execution. |
 | Private account/orders | Matching registered owner and qualified same-cut native facts required. |
+| Owner-only history | Fills, funding, ledger and `historicalOrders` need the owner's key (HTTP 401 without it); HL serves them by address. |
+| Info validation | Malformed bodies are HTTP 422 `INVALID_ACTION` naming the field; unknown fields are ignored, as on HL. A non-empty `dex` is HTTP 400. |
+| Number format | HL decimal strings (`"57000.0"`). An unpriced market IOC reports `limitPx` `"0.0"`: Glyde stores no IOC slippage limit. |
+| `userRateLimit` | Per-IP 1,200 per minute; `nRequestsUsed` always 0. Not HL's per-address budget. |
+| `recentTrades` / candles | Glyde executions; when Glyde has none for the request, Hyperliquid's own trades or candles are returned instead. |
+| `l2Book` `mantissa:1` | Accepted by Glyde; HL refuses it (HTTP 500 `null`). |
 | Fills/candles/funding history | Requires complete qualified coverage; unavailable does not mean empty. |
 | Owner WS | Account/open-order channels need raw frames; SDK0.24's stock callback map does not implement those Glyde extensions. |
 | Trigger groups | v11 policy required; trigger limits only, native risk/group/adapter rules still apply. No trigger-market or guaranteed fill. |
