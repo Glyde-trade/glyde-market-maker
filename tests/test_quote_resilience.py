@@ -582,3 +582,44 @@ async def test_an_unresolvable_startup_latch_stays_stopped_without_a_retry_storm
     assert json.loads(risk_state_path(selected, tmp_path).read_text())["execution"] is not None
     # Backoff doubles from 0.1s, so a 1.5s window reads history a handful of times, not per tick.
     assert 2 <= len(reads) <= 8
+
+
+async def test_a_host_suspend_pulls_quotes_and_reconciles_instead_of_stopping(
+    tmp_path, monkeypatch
+):
+    # gmm#217 (2 Dec 07:21-07:53): a 31 min Mac sleep left the ladder resting unattended and
+    # the wake ended the run. The wake now pulls quotes and reconciles from a fresh snapshot.
+    monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.05)
+    slept = [0.0]
+
+    class Sleeping(runner.SuspendDetector):
+        def __init__(self):
+            super().__init__(wall=lambda: time.time() + slept[0])
+
+    monkeypatch.setattr(runner, "SuspendDetector", Sleeping)
+    wire, lines = FreshWire(), []
+    selected = replace(
+        config(), risk=replace(config().risk, keep_quotes_on_disconnect_seconds=D(60))
+    )
+
+    async def feed():
+        while True:
+            wire.refresh("BTC", "ETH")
+            await asyncio.sleep(0.1)
+
+    async with episode(wire, selected, tmp_path, report=lines.append) as (task, stop):
+        await until(wire, lambda: len(wire.orders()) == 4)
+        feeder = asyncio.create_task(feed())
+        try:
+            original = set(wire.orders())
+            slept[0] = 31 * 60 + 26
+            await until(wire, lambda: not wire.orders())  # Pulled, not kept for 60s.
+            await until(wire, lambda: len(wire.orders()) == 4)
+            assert set(wire.orders()).isdisjoint(original) and not task.done()
+            assert "LIVE: host was suspended for 31 min; pulling quotes and reconciling" in lines
+            assert not any("stream disconnected" in line for line in lines)
+            stop.set()
+            await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+        finally:
+            feeder.cancel()
+    wire.assert_no_duplicate_cancels()

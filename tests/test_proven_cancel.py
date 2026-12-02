@@ -9,7 +9,7 @@ import pytest
 from test_multi_symbol import guard as multi_guard
 from test_risk import FakeClient, guard
 
-from glyde_mm.client import OutcomeUnknown
+from glyde_mm.client import OutcomeUnknown, StreamDisconnected
 from glyde_mm.models import (
     CancelRequest,
     HistoricalOrder,
@@ -17,7 +17,13 @@ from glyde_mm.models import (
     OrderRequest,
     bot_client_order_id,
 )
-from glyde_mm.risk import OUTCOME_LATCHES, RiskManagedClient, RiskViolation, StaleMarket
+from glyde_mm.risk import (
+    OUTCOME_LATCHES,
+    RiskManagedClient,
+    RiskViolation,
+    StaleMarket,
+    VenueSweepDeferred,
+)
 
 
 class LostReceipts(FakeClient):
@@ -173,5 +179,84 @@ def test_a_stale_market_sweep_the_halt_sweep_resolves_pauses_only_that_market():
             await risk.place_orders([OrderRequest("BTC", "buy", D("0.01"), D(99))])
         assert g.halted is None and g.execution_cancellations(None) == ()
         assert not client.placed
+
+    asyncio.run(scenario())
+
+
+class LostPlacement(FakeClient):
+    """A post-wake placement's transport fails, its cloid cancels are refused (Glyde never saw
+    them), and the venue cancel-all read fails while the socket is still down."""
+
+    async def place_orders(self, orders):
+        self.placed.extend(orders)
+        raise OutcomeUnknown("exchange transport failed; reconcile the original request")
+
+    async def cancel_orders(self, orders):
+        self.cancelled.extend(orders)
+        return [SimpleNamespace(status="rejected") for _ in orders]
+
+    async def cancel_all(self, symbol=None):
+        self.all_cancels += 1
+        raise StreamDisconnected("WebSocket disconnected (close 1012 service_restart)")
+
+
+def never_seen_proof(g, *, available=True):
+    """The runner's prove_closed when orderStatus answers unknownOid for every latched cloid."""
+    calls = []
+
+    async def proof(requests):
+        calls.append(list(requests))
+        if not available:
+            return False
+        absent = frozenset(row.client_order_id.lower() for row in g.execution_cancellations(None))
+        assert g.halted not in OUTCOME_LATCHES or g.resolve_cancel_latch([], [], absent)
+        return True
+
+    return proof, calls
+
+
+def test_a_placement_latch_proven_closed_with_a_deferred_sweep_reconnects():
+    # gmm#217 (2 Dec 07:53): after a 30 min sleep the latch resolved ("never seen 4 latched
+    # placements"), the venue sweep deferred, and OutcomeUnknown still ended the run.
+    async def scenario():
+        g, _ = guard()
+        proof, calls = never_seen_proof(g)
+        client = LostPlacement()
+        with pytest.raises(VenueSweepDeferred):
+            await managed(g, client, proof).place_orders(
+                [OrderRequest("BTC", "buy", D("0.01"), D(99))]
+            )
+        assert g.halted is None and g.execution_cancellations(None) == ()
+        assert g.resume_after_disconnect() and len(calls) == 1 and not g.pending
+
+    asyncio.run(scenario())
+
+
+def test_a_placement_latch_proven_closed_reconnects_to_reconcile():
+    # The same latch proven with the sweep landing: reconnect and reconcile, never a stop.
+    async def scenario():
+        g, _ = guard()
+        proof, _ = never_seen_proof(g)
+        client = LostPlacement()
+        client.cancel_all = FakeClient.cancel_all.__get__(client)
+        with pytest.raises(StreamDisconnected) as raised:
+            await managed(g, client, proof).place_orders(
+                [OrderRequest("BTC", "buy", D("0.01"), D(99))]
+            )
+        assert isinstance(raised.value.__cause__, OutcomeUnknown)
+        assert g.halted is None and g.resume_after_disconnect()
+
+    asyncio.run(scenario())
+
+
+def test_a_placement_latch_the_venue_never_proves_closed_still_stops():
+    async def scenario():
+        g, _ = guard()
+        proof, _ = never_seen_proof(g, available=False)
+        with pytest.raises(OutcomeUnknown):
+            await managed(g, LostPlacement(), proof).place_orders(
+                [OrderRequest("BTC", "buy", D("0.01"), D(99))]
+            )
+        assert g.halted == "order_outcome_unknown" and g.execution_cancellations(None)
 
     asyncio.run(scenario())

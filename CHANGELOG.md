@@ -4,12 +4,22 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.41]
+
 - A live run no longer drops with `stream disconnected (StaleAccount: stale_account)` while its
   account is quiet. Glyde's `glydeLiveness` frames kept the stream's account current, but the
   risk guard kept its own copy, refreshed only by an owner cut or an order placement, so a quiet
   account tripped `account_age` after 10 s. A liveness frame that proves the account current now
   refreshes the guard too. On 2 Dec this caused three of the four `stale_account` drops on the
   team's bot (GLYDE-477).
+- A live run no longer stops with `OutcomeUnknown: exchange transport failed; reconcile the
+  original request (cause: VenueSweepDeferred: venue sweep awaits a fresh snapshot)` after the log
+  says `order_outcome_unknown resolved`. When order history proves an unknown placement closed,
+  the bot reconnects and sweeps again from a fresh snapshot instead of stopping (gmm#217).
+- When the host sleeps (a laptop lid closed, an idle Mac), the bot notices on wake, logs
+  `LIVE: host was suspended for N min; pulling quotes and reconciling`, cancels its quotes and
+  reconciles from a fresh snapshot. Before, quotes kept resting unattended and the wake could end
+  the run (gmm#217).
 
 ## [0.7.40]
 
