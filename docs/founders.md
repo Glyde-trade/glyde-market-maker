@@ -77,9 +77,10 @@ the grid, change preset, or pick up the latest version; it keeps the saved key.
 When it says `Type BTC to confirm LIVE trading:`, type **BTC in capitals** and press Enter within
 5 minutes. If you miss the window or type lowercase, run `start.sh` again.
 
-Leave that terminal open; the bot runs in it. To stop: **Ctrl-C** there, or run
-`~/glyde-mm/<preset>/stop.sh` from another terminal. Either way it cancels its own orders. It does
-not close your position.
+Leave that terminal open; the bot runs in it. To stop: **Ctrl-C** there, run
+`~/glyde-mm/<preset>/stop.sh` from another terminal, or close the terminal window. Each way it
+cancels its own orders. It does not close your position. A hard kill (`kill -9`, a crash, losing
+power) can't cancel anything, so check Glyde for resting orders after one.
 
 Open Glyde, go to BTC and choose the **Glyde** order book tab. Your levels should appear within a
 minute (`adaptive-vol` and `inventory-shy` warm up for about a minute first).

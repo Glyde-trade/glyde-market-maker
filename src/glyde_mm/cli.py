@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
 import signal
 import sys
@@ -56,14 +57,21 @@ async def run_with_signals(
         automatic = True
         stop.set()
 
-    def request_stop(*_: object) -> None:
+    def request_stop(kind: int = signal.SIGINT, _frame: object = None) -> None:
         nonlocal interrupted
         interrupted = True
+        if kind == getattr(signal, "SIGHUP", None):
+            # The terminal is gone (gmm#223): a write to it would abort cleanup, so drop output.
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            for stream in (1, 2):
+                os.dup2(devnull, stream)
         loop.call_soon_threadsafe(stop.set)
 
     try:
-        for kind in (signal.SIGINT, signal.SIGTERM):
-            previous[kind] = signal.signal(kind, request_stop)
+        # A closed terminal window sends SIGHUP; every stop cancels the bot's own orders.
+        for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"):
+            if (kind := getattr(signal, name, None)) is not None:
+                previous[kind] = signal.signal(kind, request_stop)
         if duration_seconds is not None:
             timer = loop.call_later(duration_seconds, automatic_stop)
         options: _LogOptions = {"log_directory": log_directory} if log_directory is not None else {}
