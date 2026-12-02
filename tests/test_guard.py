@@ -58,3 +58,12 @@ def test_a_second_outage_before_restart_resets_ready_and_keeps_the_longest():
     clock.observe(75.0, True)
     assert not clock.restart_due(95.0)
     assert clock.restart_due(195.0)
+
+
+def test_a_placement_is_seen_in_the_book_whatever_the_price_spelling():
+    # 2 Dec 01:26: openOrders began spelling limitPx "59688.0" while glydeBook kept "59688", so
+    # string matching never saw a placement and latency.jsonl went silent.
+    book = {"bids": [{"px": "59688", "sz": "0.00017"}], "asks": [{"px": "59749.5", "sz": "0.0002"}]}
+    assert guard.in_book({"side": "B", "px": "59688.0"}, book)
+    assert guard.in_book({"side": "A", "px": "59749.50"}, book)
+    assert not guard.in_book({"side": "A", "px": "59688.0"}, book)

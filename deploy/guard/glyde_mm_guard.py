@@ -23,6 +23,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from decimal import Decimal
 from pathlib import Path
 
 API = "https://api.glyde.trade/v1"
@@ -95,6 +96,12 @@ class TripClock:
 
     def restart_due(self, now):
         return self.ready_since is not None and now - self.ready_since >= self.ready_needed()
+
+
+def in_book(row, book):
+    """Whether a bot order's price level shows in glydeBook; prices compare as numbers, not text."""
+    levels = book["bids"] if row["side"] == "B" else book["asks"]
+    return any(Decimal(level["px"]) == Decimal(row["px"]) for level in levels)
 
 
 def append(name, row):
@@ -227,11 +234,8 @@ def main():
                 append("actions.jsonl", row)
                 pending.pop(oid, None)
             known = bot
-            levels = {"B" + lv["px"] for lv in book["bids"]} | {
-                "A" + lv["px"] for lv in book["asks"]
-            }
             for oid, row in list(pending.items()):
-                if row["side"] + row["px"] in levels:
+                if in_book(row, book):
                     # ms: Glyde's order timestamp to seen in glydeBook (both clocks NTP-synced).
                     # seen_ms starts at first openOrders sighting, so it omits up to one poll.
                     append(
