@@ -190,6 +190,8 @@ class LiveStateClient:
         self._fills: list[Fill] = []
         # Transfers detected by owner cuts not yet delivered, summed like the queued fills.
         self._transfer = Decimal(0)
+        # Bot orders Glyde reported terminal, as (symbol, oid, status), queued like the fills.
+        self._closed: list[tuple[str, str, str]] = []
         self._owner_queued = False
         self._changed = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -258,9 +260,10 @@ class LiveStateClient:
         if frame.get("channel") == "mmOwner":
             # Account state is already applied; the consumer needs only the undelivered fills.
             self._fills.extend(frame["fills"])
+            self._closed.extend(frame.get("closed", ()))
             if frame.get("transfer") is not None:
                 self._transfer += frame["transfer"]
-            if len(self._fills) > MAX_UNDELIVERED_FILLS:
+            if max(len(self._fills), len(self._closed)) > MAX_UNDELIVERED_FILLS:
                 raise OneApiError("live fill backlog exceeded")
             if self._owner_queued:
                 return
@@ -444,8 +447,14 @@ class LiveStateClient:
         if frame.get("channel") != "mmOwner":
             return frame
         fills, self._fills, self._owner_queued = self._fills, [], False
+        closed, self._closed = self._closed, []
         transfer, self._transfer = self._transfer, Decimal(0)
-        return {"channel": "mmOwner", "fills": fills, "transfer": transfer or None}
+        return {
+            "channel": "mmOwner",
+            "fills": fills,
+            "closed": closed,
+            "transfer": transfer or None,
+        }
 
     async def close(self) -> None:
         self.invalidate("live stream closed")
@@ -704,11 +713,15 @@ class LiveStateClient:
         if not isinstance(updates, list) or len(updates) > 4096:
             raise OneApiError("invalid order updates")
         terminal = set(self._terminal)
+        closed = []
         for row in updates:
             oid = str(row["order"]["oid"])
             counter(oid)
             if terminal_order_status(row["status"]):
                 terminal.add(oid)
+                coin, cloid = row["order"].get("coin"), row["order"].get("cloid")
+                if not initial and coin in self.config.symbols and is_bot_order(cloid):
+                    closed.append((coin, oid, row["status"]))
             elif row["status"] not in LIVE_ORDER_STATUSES:
                 raise OneApiError("unknown streamed order status")
         fill_rows = roots["userFills"]["fills"]
@@ -767,4 +780,4 @@ class LiveStateClient:
             # transfer (or funding), never trading P&L.
             transfer = cash - self._cash - traded
         self._cash = cash
-        self._emit({"channel": "mmOwner", "fills": fills, "transfer": transfer})
+        self._emit({"channel": "mmOwner", "fills": fills, "closed": closed, "transfer": transfer})

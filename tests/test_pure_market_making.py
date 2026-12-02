@@ -622,3 +622,57 @@ def test_a_side_under_the_minimum_says_so():
         "buy": "below Glyde's minimum order value",
         "sell": "below Glyde's minimum order value",
     }
+
+
+def reporting(**options):
+    client, s = setup(order_refresh_time=60, **options)
+    lines = []
+    s.context = replace(s.context, report=lines.append)
+    return client, s, lines
+
+
+@pytest.mark.parametrize("refresh", ["replace_all", "changed_levels"])
+@pytest.mark.parametrize("status", ["canceled", "marginCanceled", "rejected"])
+async def test_a_quote_glyde_closes_without_a_fill_is_dropped_and_requoted(refresh, status):
+    # 2 Dec 02:32:37: Glyde cancelled bid 58936 and the bot held it as resting for 28s, silent.
+    c, s, lines = reporting(quote_refresh=refresh)
+    await s.on_book(book())
+    await s.on_tick(0)
+    s.on_order_closed("1-0", status)
+    await s.on_tick(1)
+    assert lines == [f"BTC: bid closed on Glyde ({status}); re-quoting"]
+    cancelled = {r.order_id for name, rs in c.calls if name == "cancel" for r in rs}
+    assert "1-0" not in cancelled  # Nothing is spent cancelling an order already gone.
+    assert [o.side for o in c.calls[-1][1]][0] == "buy"
+    assert "1-0" not in s._active and "buy" in {o.side for o in s._active.values()}
+
+
+@pytest.mark.parametrize("refresh", ["replace_all", "changed_levels"])
+async def test_a_fill_the_strategy_never_applied_is_dropped_and_requoted(refresh):
+    # 2 Dec 03:18:46: the ask filled, only the bid was re-placed, and no ask rested for 48s.
+    c, s, lines = reporting(quote_refresh=refresh)
+    await s.on_book(book())
+    await s.on_tick(0)
+    s.on_order_closed("1-1", "filled")
+    await s.on_tick(1)
+    assert lines == ["BTC: ask closed on Glyde (filled); re-quoting"]
+    assert "sell" in [o.side for o in c.calls[-1][1]]
+    assert "1-1" not in s._active and "sell" in {o.side for o in s._active.values()}
+
+
+async def test_a_fill_already_applied_or_an_own_cancel_closes_quietly_and_once():
+    c, s, lines = reporting(quote_refresh="changed_levels")
+    await s.on_book(book())
+    await s.on_tick(0)
+    fill = Fill("BTC", "sell", D(1), D(102), "1-1", trade_id="t1")
+    await s.on_fill(fill)
+    s.on_order_closed("1-1", "filled")
+    await s.on_fill(fill)  # A replayed fill is not counted again.
+    await s.on_tick(1)
+    assert lines == []
+    assert [name for name, _ in c.calls] == ["place", "place"]
+    assert [o.side for o in c.calls[-1][1]] == ["sell"]
+    s.on_order_closed("1-1", "filled")  # A repeat for an order already released.
+    s.on_order_closed("unknown", "canceled")
+    await s.on_tick(2)
+    assert lines == [] and len(c.calls) == 2

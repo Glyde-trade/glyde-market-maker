@@ -76,7 +76,7 @@ class SequencedFake:
         for frame in frames:
             self.socket.queue.put_nowait(frame)
 
-    def emit_owner(self, *, skip=0):
+    def emit_owner(self, *, skip=0, updates=None):
         old = self.sequence
         self.sequence += 1 + skip
         state = self.ledger.info({"type": "clearinghouseState", "user": self.ledger.user})
@@ -85,6 +85,7 @@ class SequencedFake:
             self.ledger.user,
             orders=self.ledger.info({"type": "openOrders", "user": self.ledger.user}),
             fills=self.ledger.info({"type": "userFills", "user": self.ledger.user}),
+            updates=updates,
         )
         roots["clearinghouseState"]["clearinghouseState"] = state
         for frame in batch(

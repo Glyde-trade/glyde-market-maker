@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.40]
+
+- When Glyde closes a bot quote the bot didn't cancel itself (another client's cancel, a
+  rejection, or a fill the bot missed), the bot now drops it, logs
+  `BTC: bid closed on Glyde (canceled); re-quoting`, and quotes that side again on its next tick.
+  Before, it kept treating the order as resting: on prod, 2 Dec, this left the book without a bid
+  for 31 s and without an ask for 52 s, with nothing in the log (GLYDE-438).
 ## [0.7.39]
 
 - A live run no longer stops with `cancel_outcome_unknown` after the log says

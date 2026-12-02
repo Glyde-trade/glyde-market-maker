@@ -328,6 +328,8 @@ class PureMarketMakingStrategy:
         self._ping_pong_side: str | None = None
         self._ping_fills: set[tuple[str, str]] = set()
         self._needs_refresh = False
+        # Orders the venue reported terminal, applied under the lock on the next tick.
+        self._venue_closed: dict[str, str] = {}
         self._retry_refused = False
         self._refused_streak = 0
         # Per side, a price a new quote must stay strictly behind: a fill or a refused quote
@@ -527,6 +529,29 @@ class PureMarketMakingStrategy:
             self._fill_generation += 1
             self._needs_refresh = True
 
+    def on_order_closed(self, order_id: str, status: str) -> None:
+        """Glyde closed an order (cancelled, rejected or filled) the bot may still track."""
+        # Applied on the tick: the bot's own cancel echoes here while it still awaits the receipt.
+        if not self.blocked:
+            self._venue_closed[order_id] = status
+
+    def _apply_venue_closes(self) -> None:
+        closed, self._venue_closed = self._venue_closed, {}
+        for oid, status in closed.items():
+            order = self._active.pop(oid, None)
+            if order is None:
+                continue
+            applied = self._filled.get(oid, ZERO) >= order.quantity
+            self._placed_at.pop(oid, None)
+            self._forget_fills(oid)
+            self._needs_refresh = True
+            if not applied and self.context.report is not None:
+                name = "bid" if order.side == "buy" else "ask"
+                self.context.report(
+                    f"{self.context.symbol}: {name} closed on Glyde ({status}); re-quoting"
+                )
+        self._active_since = min(self._placed_at.values(), default=None)
+
     def _must_replace(self, book: Book) -> bool:
         mid = self._quote_mid(book)
         if mid is None:
@@ -629,6 +654,7 @@ class PureMarketMakingStrategy:
             now = self.context.clock() if now is None else now
             if not math.isfinite(now) or now < self._last_tick:
                 raise ValueError("tick time must be finite and monotonic")
+            self._apply_venue_closes()
             self._last_tick = now
             clock_start = self.context.clock()
             book = self.book
@@ -918,4 +944,5 @@ class PureMarketMakingStrategy:
             self._fences.clear()
             self._placed_at.clear()
             self._ping_fills.clear()
+            self._venue_closed.clear()
             self._active_since = None
