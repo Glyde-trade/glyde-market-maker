@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.39]
+
+- A live run no longer stops with `cancel_outcome_unknown` after the log says
+  `cancel_outcome_unknown resolved; order history shows every original closed`. When a cancel-all
+  sweep (on reconnect or for a stale market) gets an unknown outcome, the bot sweeps once more and
+  keeps running if order history proves every original closed (gmm#217). It still stops when the
+  venue cannot prove that.
 - The live-host guard compares order prices with glydeBook levels as numbers. Since 2 Dec 01:26,
   openOrders spells prices like `59688.0` while glydeBook says `59688`, so the guard stopped
   recording placement-to-book latency without any error.

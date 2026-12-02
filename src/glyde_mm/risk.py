@@ -911,9 +911,10 @@ class RiskManagedClient:
                 await self._cancel_before_discovery(error.symbol)
             except VenueSweepDeferred:
                 raise
-            except BaseException:
+            except BaseException as failure:
                 await self._cancel_and_halt("cancel_outcome_unknown")
-                raise
+                if not self._proven_by_sweep(failure):
+                    raise
             return
         try:
             await self._cancel_and_halt(self.guard.halted or reason)
@@ -1126,8 +1127,9 @@ class RiskManagedClient:
 
     def _proven_by_sweep(self, error: BaseException) -> bool:
         """An unknown cancel outcome that the halt sweep then proved closed on the venue."""
-        unknown = isinstance(error, Exception) and not (
-            isinstance(error, RiskViolation) and str(error) != "cancel_outcome_unknown"
+        unknown = isinstance(error, Exception) and not any(
+            isinstance(cause, RiskViolation) and str(cause) != "cancel_outcome_unknown"
+            for cause in (error, error.__cause__)
         )
         return (
             unknown and self.guard.halted is None and not self.guard.execution_cancellations(None)
@@ -1145,9 +1147,16 @@ class RiskManagedClient:
                 await self._cancel_before_discovery(symbol)
             except VenueSweepDeferred:
                 raise
-            except BaseException:
+            except BaseException as error:
+                latched = self.guard.halted is None
                 self.guard.halted = self.guard.halted or "cancel_outcome_unknown"
-                raise
+                if not latched or not isinstance(error, Exception):
+                    raise
+                # gmm#217: a halt sweep's latch proof can close what this sweep left unknown.
+                with suppress(Exception):
+                    await self._cancel_before_discovery(symbol, deferrable=False)
+                if not self._proven_by_sweep(error):
+                    raise
 
     async def account(self) -> Account:
         self._ensure_running()
