@@ -561,7 +561,7 @@ private fill history, reconnect recovery or venue settlement.
 | Info validation | Malformed bodies are HTTP 422 `INVALID_ACTION` naming the field; unknown fields are ignored, as on HL. A non-empty `dex` is HTTP 400. |
 | Number format | HL decimal strings (`"57000.0"`). An unpriced market IOC reports `limitPx` `"0.0"`: Glyde stores no IOC slippage limit. |
 | `userRateLimit` | Per-IP 1,200 per minute; `nRequestsUsed` always 0. Not HL's per-address budget. |
-| `recentTrades` / candles | Glyde executions; when Glyde has none for the request, Hyperliquid's own trades or candles are returned instead. |
+| `recentTrades` / candles | Glyde's own executions only, never Hyperliquid's; an empty Glyde tape returns `[]`. |
 | `l2Book` `mantissa:1` | Accepted by Glyde; HL refuses it (HTTP 500 `null`). |
 | Fills/candles/funding history | Requires complete qualified coverage; unavailable does not mean empty. |
 | Owner WS | Account/open-order channels need raw frames; SDK0.24's stock callback map does not implement those Glyde extensions. |
