@@ -16,7 +16,7 @@ from test_multi_market_live import MarketSocket, MarketWire
 from test_stream_reconnect import until as run_until
 
 from glyde_mm import runner
-from glyde_mm.client import OneApiClient, ReadRotation
+from glyde_mm.client import MAX_ACTION_ENTRIES, OneApiClient, ReadRotation
 from glyde_mm.config import Config, MarketConfig, RiskConfig
 from glyde_mm.models import BOT_CLOID_PREFIX, bot_client_order_id, is_bot_order
 from glyde_mm.risk import RiskViolation
@@ -618,6 +618,57 @@ async def test_a_host_suspend_pulls_quotes_and_reconciles_instead_of_stopping(
             assert set(wire.orders()).isdisjoint(original) and not task.done()
             assert "LIVE: host was suspended for 31 min; pulling quotes and reconciling" in lines
             assert not any("stream disconnected" in line for line in lines)
+            stop.set()
+            await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+        finally:
+            feeder.cancel()
+    wire.assert_no_duplicate_cancels()
+
+
+@pytest.mark.parametrize("keep_quotes", [0, 60], ids=["retire", "reconcile"])
+async def test_a_large_ladder_is_cancelled_in_batches_not_one_action_per_quote(
+    tmp_path, monkeypatch, keep_quotes
+):
+    # gmm#217: a 29-quote ladder took 35-42 s to retire, one signed cancel per quote.
+    monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.2)
+    wire, levels = FreshWire(), 15
+    selected = replace(
+        config(),
+        markets=(
+            replace(
+                config().markets[0],
+                strategy_config={**config().markets[0].strategy_config, "order_levels": levels},
+            ),
+            config().markets[1],
+        ),
+        risk=replace(
+            config().risk,
+            max_total_notional=D(100),
+            keep_quotes_on_disconnect_seconds=D(keep_quotes),
+        ),
+    )
+
+    async def feed():
+        while True:
+            wire.refresh("BTC", "ETH")
+            await asyncio.sleep(0.1)
+
+    async with episode(wire, selected, tmp_path) as (task, stop):
+        feeder = asyncio.create_task(feed())
+        try:
+            await until(wire, lambda: len(wire.orders("BTC")) == 2 * levels)
+            originals = {int(oid) for oid in wire.orders("BTC")}
+            dropped = len(wire.actions)
+            await wire.socket.close()
+            await until(wire, lambda: not {int(oid) for oid in wire.orders()} & originals)
+            ladder = [
+                a
+                for _, a in wire.actions[dropped:]
+                if a["type"] == "cancel" and any(row["o"] in originals for row in a["cancels"])
+            ]
+            assert sum(len(a["cancels"]) for a in ladder) == 2 * levels
+            assert len(ladder) == -(-2 * levels // MAX_ACTION_ENTRIES)
+            assert not task.done()
             stop.set()
             await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
         finally:

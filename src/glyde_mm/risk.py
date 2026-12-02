@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from .client import (
+    MAX_CANCEL_ENTRIES,
     ActionRefused,
     EngineUnavailable,
     RateLimited,
@@ -741,29 +742,34 @@ class RiskManagedClient:
             failure = error
         unproven: list[CancelRequest] = []
         unproven_error: Exception | None = None
-        for request in requests:
+        # gmm#217: one signed action per chunk, not per quote. A failed batch leaves every
+        # order in it unknown; each receipt in a batch is still judged on its own.
+        for start in range(0, len(requests), MAX_CANCEL_ENTRIES):
+            part = requests[start : start + MAX_CANCEL_ENTRIES]
             try:
                 results = await self._resending_rate_limited(
-                    partial(self.client.cancel_orders, [request])
+                    partial(self.client.cancel_orders, part)
                 )
-                if len(results) != 1:
-                    raise RiskViolation("cancel_outcome_unknown")
-                result = results[0]
-                if result.status not in ("cancelled", "already_closed"):
+                if len(results) != len(part):
                     raise RiskViolation("cancel_outcome_unknown")
             except Exception as error:
-                unproven.append(request)
+                unproven.extend(part)
                 unproven_error = unproven_error or error
                 continue
-            if getattr(result, "order_id", None) not in (None, request.order_id) or getattr(
-                result, "client_order_id", None
-            ) not in (
-                None,
-                request.client_order_id or self._order_ids.get(request.order_id or ""),
-            ):
-                failure = failure or RiskViolation("cancel_identity_mismatch")
-            elif self.metrics and result.status == "cancelled":
-                self.metrics.count("quotes_cancelled")
+            for request, result in zip(part, results, strict=True):
+                if result.status not in ("cancelled", "already_closed"):
+                    unproven.append(request)
+                    unproven_error = unproven_error or RiskViolation("cancel_outcome_unknown")
+                elif getattr(result, "order_id", None) not in (
+                    None,
+                    request.order_id,
+                ) or getattr(result, "client_order_id", None) not in (
+                    None,
+                    request.client_order_id or self._order_ids.get(request.order_id or ""),
+                ):
+                    failure = failure or RiskViolation("cancel_identity_mismatch")
+                elif self.metrics and result.status == "cancelled":
+                    self.metrics.count("quotes_cancelled")
         if unproven and not await self._venue_proves_closed(unproven, unproven_error):
             failure = failure or unproven_error
         try:
