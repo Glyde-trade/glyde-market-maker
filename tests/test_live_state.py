@@ -16,7 +16,7 @@ from market_receipt import approved_market
 from glyde_mm.client import OneApiClient, OneApiError
 from glyde_mm.config import Config, RiskConfig
 from glyde_mm.live_state import LiveStateClient
-from glyde_mm.models import CancelRequest, OrderRequest
+from glyde_mm.models import BOT_CLOID_PREFIX, CancelRequest, OrderRequest
 
 OWNER = "0x" + "1" * 40
 KEY = "0x" + "3" * 64
@@ -439,3 +439,88 @@ async def test_an_owner_cut_reports_cash_its_fills_do_not_explain_as_a_transfer(
         assert (D("12.99613"), 1) in transfers
     finally:
         await finish(http, state, stream)
+
+
+def update(oid, status, cloid=BOT_CLOID_PREFIX + "a" * 24, coin="BTC"):
+    return {"order": {"oid": oid, "coin": coin, "cloid": cloid}, "status": status}
+
+
+async def test_owner_cuts_hand_terminal_bot_order_updates_to_the_consumer():
+    # 2 Dec 02:32:37: Glyde cancelled a bot bid and the strategy was never told.
+    state = LiveStateClient(None, config())
+    seed(state, owner_roots(OWNER, updates=[update(1, "canceled")]))  # The snapshot is history.
+    cuts = [
+        [update(5, "canceled"), update(6, "open"), update(7, "canceled", cloid=None)],
+        [update(8, "filled"), update(9, "marginCanceled", coin="ETH")],
+    ]
+    for i, updates in enumerate(cuts, start=2):
+        roots = owner_roots(OWNER, updates=updates)
+        for frame in batch("mm-owner", roots, owner=OWNER, sequence=i, previous=i - 1):
+            state.consume(frame)
+    queued = [state._deliver(state._events.get_nowait()) for _ in range(state._events.qsize())]
+    owner = [frame for frame in queued if frame["channel"] == "mmOwner"]
+    assert [frame["closed"] for frame in owner] == [
+        [("BTC", "5", "canceled"), ("BTC", "8", "filled")]
+    ]
+
+
+async def test_live_runner_requotes_a_bid_glyde_cancelled_on_its_own(monkeypatch, tmp_path):
+    # 2 Dec 02:32:37: the bot held a bid Glyde had cancelled as resting until the market moved.
+    from glyde_mm.runner import run
+
+    monkeypatch.setenv("GLYDE_API_PRIVATE_KEY", KEY)
+    monkeypatch.setenv("GLYDE_READ_API_KEY", "read-fixture")
+    fake = SequencedFake()
+    stop = asyncio.Event()
+    selected = replace(
+        config(),
+        strategy_config={
+            "order_amount": "0.01",
+            "bid_spread": "0.02",
+            "ask_spread": "0.02",
+            "order_refresh_time": 600,
+        },
+    )
+    lines, placed, serve = [], asyncio.Event(), fake.http
+
+    def http(request):
+        response = serve(request)
+        if fake.requests[-1].get("action", {}).get("type") == "order":
+            placed.set()
+        return response
+
+    def bids():
+        orders = fake.ledger.info({"type": "openOrders", "user": OWNER})
+        return [o["oid"] for o in orders if o["side"] == "B"]
+
+    async def cancel_bid_on_glyde():
+        await placed.wait()
+        (oid,) = bids()
+        fake.ledger._cancel(OWNER, oid)
+        fake.emit_owner(updates=[fake.ledger.info({"type": "historicalOrders", "user": OWNER})[0]])
+        await fake.refreshed.wait()  # The runner's second order action.
+        assert bids() not in ([], [oid])
+        stop.set()
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(http))
+    source = OneApiClient(selected, http_client=client, connect_ws=fake.connect)
+    approved_market(selected, tmp_path)
+    venue = asyncio.create_task(cancel_bid_on_glyde())
+    try:
+        await asyncio.wait_for(
+            run(
+                selected,
+                state_directory=tmp_path,
+                client_factory=lambda _: source,
+                stop_event=stop,
+                report=lines.append,
+            ),
+            3,
+        )
+        assert [line for line in lines if "closed on Glyde" in line] == [
+            "LIVE BTC: bid closed on Glyde (canceled); re-quoting"
+        ]
+    finally:
+        venue.cancel()
+        await asyncio.gather(venue, return_exceptions=True)
+        await client.aclose()

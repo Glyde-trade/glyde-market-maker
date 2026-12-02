@@ -52,17 +52,24 @@ async def test_fills_during_a_stalled_requote_are_delivered_not_fatal():
         live._emit(book(f"stalled-{n}"))
     live._emit({"channel": "mmOwner", "fills": ["fill-1"]})
     live._emit(book("after"))
-    live._emit({"channel": "mmOwner", "fills": ["fill-2", "fill-3"]})
+    live._emit(
+        {"channel": "mmOwner", "fills": ["fill-2", "fill-3"], "closed": [("BTC", "9", "canceled")]}
+    )
     stream = consumer(live)
     frames = await drain(live, stream)
     owner = [f for f in frames if f["channel"] == "mmOwner"]
     assert owner == [
-        {"channel": "mmOwner", "fills": ["fill-1", "fill-2", "fill-3"], "transfer": None}
+        {
+            "channel": "mmOwner",
+            "fills": ["fill-1", "fill-2", "fill-3"],
+            "closed": [("BTC", "9", "canceled")],
+            "transfer": None,
+        }
     ]
     assert frames[0] == book(1)  # The oldest book made room for the owner cut.
     live._emit({"channel": "mmOwner", "fills": ["fill-4"], "transfer": None})
     assert await drain(live, stream) == [
-        {"channel": "mmOwner", "fills": ["fill-4"], "transfer": None}
+        {"channel": "mmOwner", "fills": ["fill-4"], "closed": [], "transfer": None}
     ]
     await stream.aclose()
     await live.close()
