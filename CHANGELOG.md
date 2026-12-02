@@ -4,6 +4,10 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- The live-host guard compares order prices with glydeBook levels as numbers. Since 2 Dec 01:26,
+  openOrders spells prices like `59688.0` while glydeBook says `59688`, so the guard stopped
+  recording placement-to-book latency without any error.
+
 ## [0.7.38]
 
 - With `reference_source: hyperliquid`, a quote the external centre puts through Glyde's book
