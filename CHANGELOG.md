@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- A live run no longer drops with `stream disconnected (StaleAccount: stale_account)` while its
+  account is quiet. Glyde's `glydeLiveness` frames kept the stream's account current, but the
+  risk guard kept its own copy, refreshed only by an owner cut or an order placement, so a quiet
+  account tripped `account_age` after 10 s. A liveness frame that proves the account current now
+  refreshes the guard too. On 2 Dec this caused three of the four `stale_account` drops on the
+  team's bot (GLYDE-477).
+
 ## [0.7.40]
 
 - When Glyde closes a bot quote the bot didn't cancel itself (another client's cancel, a
