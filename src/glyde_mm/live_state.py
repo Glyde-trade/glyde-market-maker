@@ -198,6 +198,8 @@ class LiveStateClient:
         self._seen_fills: dict[tuple[str, str], JsonObject] = {}
         # Cash (equity less unrealised P&L) at this stream's last owner cut.
         self._cash: Decimal | None = None
+        # Trading cash of owner cuts that arrived without their account (GLYDE-477).
+        self._held_traded: Decimal | None = Decimal(0)
         self._terminal: set[str] = set()
         self._cancelled: dict[str, str] = {}
         self._awaiting: dict[str, OrderResult] = {}
@@ -593,20 +595,23 @@ class LiveStateClient:
                 )
             ):
                 raise OneApiError("live stream continuity gap")
+        channels = {d["channel"] for d in declarations}
+        # While funding settles Glyde skips a live clearinghouseState update (GLYDE-477).
+        account_held = (
+            owner_group
+            and installed
+            and batch["kind"] == "delta"
+            and channels == expected - {"clearinghouseState"}
+        )
         if (
-            (
-                owner_group
-                and not installed
-                and {d["channel"] for d in declarations} == expected
-                and batch["kind"] != "snapshot"
-            )
+            (owner_group and not installed and channels == expected and batch["kind"] != "snapshot")
             or (batch["kind"] == "snapshot" and meta["previous"] is not None)
             or (
                 batch["kind"] == "delta"
                 and (previous is None or counter(meta["previous"]) != counter(previous["sequence"]))
             )
             or (previous is None and batch["kind"] != "snapshot")
-            or (installed and {d["channel"] for d in declarations} != expected)
+            or (installed and channels != expected and not account_held)
         ):
             raise OneApiError("live stream baseline or predecessor missing")
         comparable = {**meta, "batch": {k: v for k, v in batch.items() if k != "index"}}
@@ -622,7 +627,7 @@ class LiveStateClient:
         if channel == "glydeBatchEnd":
             if batch.get("index", -1) is not None or len(parts) != len(declarations):
                 raise OneApiError("incomplete live batch")
-            if owner_group and {d["channel"] for d in declarations} == expected:
+            if owner_group and (channels == expected or account_held):
                 self._commit_owner(parts, initial=self._account is None)
             elif not owner_group:
                 data = parts[0]["data"]
@@ -692,14 +697,20 @@ class LiveStateClient:
 
     def _commit_owner(self, frames: list[JsonObject], *, initial: bool) -> None:
         roots = {frame["channel"]: frame["data"] for frame in frames}
+        held = "clearinghouseState" not in roots
         for name in ("clearinghouseState", "openOrders", "userFills"):
-            if roots[name]["user"].lower() != self.config.owner.lower():
+            if name in roots and roots[name]["user"].lower() != self.config.owner.lower():
                 raise OneApiError("private stream owner mismatch")
-        account_data = roots["clearinghouseState"]["clearinghouseState"]
-        stamp = account_data["time"]
-        if type(stamp) is not int or not 0 <= stamp <= 2**63 - 1:
-            raise OneApiError("invalid account source timestamp")
-        account = account_from_wire(account_data)
+        if held:
+            # The last confirmed account stands until the settled cut replaces it.
+            assert self._account is not None
+            account, stamp = self._account, self._account_time
+        else:
+            account_data = roots["clearinghouseState"]["clearinghouseState"]
+            stamp = account_data["time"]
+            if type(stamp) is not int or not 0 <= stamp <= 2**63 - 1:
+                raise OneApiError("invalid account source timestamp")
+            account = account_from_wire(account_data)
         orders = []
         for row in roots["openOrders"]["orders"]:
             try:
@@ -778,8 +789,20 @@ class LiveStateClient:
         self._account, self._account_time, self._orders = account, stamp, orders
         self._terminal, self._seen_fills = terminal, seen
         self.check()
+        if held:
+            # Cash is unknown until the account returns; that cut explains these fills too.
+            self._held_traded = (
+                None if traded is None or self._held_traded is None else self._held_traded + traded
+            )
+            self._emit({"channel": "mmOwner", "fills": fills, "closed": closed, "transfer": None})
+            return
         if self.metrics:
             self.metrics.account_cut(account.received_at, stamp / 1000)
+        if traded is not None and self._held_traded is not None:
+            traded += self._held_traded
+        else:
+            traded = None
+        self._held_traded = Decimal(0)
         cash = None if account.unrealized_pnl is None else account.equity - account.unrealized_pnl
         transfer = None
         if not initial and cash is not None and self._cash is not None and traded is not None:
