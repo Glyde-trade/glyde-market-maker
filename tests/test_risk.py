@@ -355,19 +355,16 @@ def test_confirmed_cleanup_does_not_repeat_known_cancellations():
     asyncio.run(scenario())
 
 
-def test_first_cancel_failure_still_attempts_each_other_original_once():
+def test_a_lost_cancel_batch_reply_sends_each_original_once_and_stays_unknown():
     async def scenario():
         g, _ = guard()
 
         class BrokenClient(FakeClient):
             async def cancel_orders(self, orders):
-                results = []
-                for order in orders:
-                    self.cancelled.append(order)
-                    if order.order_id == "0":
-                        raise TimeoutError("first original cancel reply was lost")
-                    results.append(SimpleNamespace(status="cancelled", order_id=order.order_id))
-                return results
+                # gmm#217: the sweep sends every original in one batch; its reply is lost.
+                self.batches = getattr(self, "batches", 0) + 1
+                self.cancelled.extend(orders)
+                raise TimeoutError("the cancel batch reply was lost")
 
             async def cancel_all(self, symbol=None):
                 self.all_cancels += 1
@@ -378,7 +375,7 @@ def test_first_cancel_failure_still_attempts_each_other_original_once():
         await client.place_orders([Order(client_order_id="one"), Order(client_order_id="two")])
         with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
             await client.close()
-        assert [row.order_id for row in raw.cancelled] == ["0", "1"]
+        assert [row.order_id for row in raw.cancelled] == ["0", "1"] and raw.batches == 1
         assert raw.all_cancels == 1
         assert len(raw.placed) == 2
         assert set(g.pending) == {"one", "two"}

@@ -353,7 +353,8 @@ class LiveStateClient:
         return results
 
     async def cancel_orders(self, requests: Sequence[CancelRequest]) -> list[CancelResult]:
-        results = []
+        results: list[CancelResult | None] = []
+        sent: list[tuple[int, str | None, CancelRequest]] = []
         for request in requests:
             oid = request.order_id or next(
                 (
@@ -377,10 +378,14 @@ class LiveStateClient:
                     CancelResult("already_closed", request.order_id, request.client_order_id)
                 )
             else:
-                reply = await self.source.cancel_orders([request])
-                if len(reply) != 1:
-                    raise OneApiError("live cancel receipt mismatch")
-                result = reply[0]
+                sent.append((len(results), oid, request))
+                results.append(None)
+        if sent:
+            # gmm#217: every cancel the venue must answer goes in one batched request.
+            reply = await self.source.cancel_orders([request for _, _, request in sent])
+            if len(reply) != len(sent):
+                raise OneApiError("live cancel receipt mismatch")
+            for (index, oid, request), result in zip(sent, reply, strict=True):
                 if result.order_id not in (
                     None,
                     request.order_id,
@@ -388,8 +393,8 @@ class LiveStateClient:
                     raise OneApiError("live cancel receipt identity mismatch")
                 if oid is not None and result.status in {"cancelled", "already_closed"}:
                     self._cancelled[oid] = request.symbol
-                results.extend(reply)
-        return results
+                results[index] = result
+        return [result for result in results if result is not None]
 
     def mark_closed(self, requests: Sequence[CancelRequest]) -> None:
         """Record venue-proven terminal orders as if their cancel receipts had arrived."""

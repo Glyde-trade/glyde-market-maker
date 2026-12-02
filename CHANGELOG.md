@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.42]
+
+- A reconnect with a large ladder now cancels its quotes in one request instead of one at a
+  time. A tester with 24 to 29 quotes saw each reconnect take 35 to 42 s, about 1.3 s per quote;
+  the bot now sends at most 16 cancels per signed request, so a 29-quote ladder clears in two
+  (gmm#217).
+
 ## [0.7.41]
 
 - A live run no longer drops with `stream disconnected (StaleAccount: stale_account)` while its
