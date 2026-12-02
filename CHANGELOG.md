@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.43]
+
+- Closing the terminal window the bot runs in now stops it the way Ctrl-C does: it cancels its own
+  orders, then exits. Before, the window's SIGHUP killed the bot at once and left its orders resting
+  on Glyde (gmm#223). SIGQUIT stops it the same way.
 ## [0.7.42]
 
 - A reconnect with a large ladder now cancels its quotes in batches instead of one at a

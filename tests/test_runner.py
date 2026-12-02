@@ -346,7 +346,7 @@ async def test_cli_installs_signal_driven_shutdown_without_sending_real_signals(
 
     monkeypatch.setattr(cli, "run_strategy", fake_run)
     await cli.run_with_signals(config(), tmp_path)
-    assert set(restored) == {signal.SIGTERM, signal.SIGINT}
+    assert set(restored) == {signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT}
 
 
 @pytest.mark.parametrize("stage", ["preset", "initial_book", "account"])
@@ -593,3 +593,29 @@ def test_a_slow_tick_or_small_clock_step_is_not_a_suspend():
     detector.check()
     clocks.wall -= 3600  # A backwards wall step is never a suspend.
     detector.check()
+
+
+@pytest.mark.parametrize("kind", ["SIGHUP", "SIGQUIT"])
+async def test_closing_the_terminal_stops_gracefully_like_ctrl_c(tmp_path, monkeypatch, kind):
+    # gmm#223: SIGHUP (terminal window closed) killed the bot with its orders left resting.
+    import signal
+
+    from glyde_mm import cli
+
+    received = getattr(signal, kind)
+    installed, redirected = {}, []
+    monkeypatch.setattr(
+        signal,
+        "signal",
+        lambda k, callback: installed.__setitem__(k, callback) if callable(callback) else None,
+    )
+    monkeypatch.setattr(cli.os, "dup2", lambda source, target: redirected.append(target))
+
+    async def fake_run(config, *, state_directory, stop_event, allow_existing_exposure=False):
+        installed[received](received, None)
+        await asyncio.wait_for(stop_event.wait(), 1)
+
+    monkeypatch.setattr(cli, "run_strategy", fake_run)
+    await cli.run_with_signals(config(), tmp_path)
+    # With the terminal gone, output goes to /dev/null so cleanup can't fail on a write.
+    assert sorted(redirected) == ([1, 2] if kind == "SIGHUP" else [])
