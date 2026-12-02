@@ -682,6 +682,8 @@ class LiveStateClient:
             # Glyde evaluated this owner at or after the applied cut and found nothing newer.
             self._account = replace(self._account, received_at=now)
             self._account_time = time.time_ns() // 1_000_000
+            # The runner refreshes its risk guard's account copy on an owner cut (GLYDE-477).
+            self._emit({"channel": "mmOwner", "fills": [], "closed": [], "transfer": None})
 
     def _commit_owner(self, frames: list[JsonObject], *, initial: bool) -> None:
         roots = {frame["channel"]: frame["data"] for frame in frames}

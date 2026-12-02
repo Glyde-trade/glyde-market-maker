@@ -85,6 +85,30 @@ def test_a_publication_ahead_of_what_the_bot_received_resyncs():
         state.consume(liveness(evaluated=3, published=2))
 
 
+def queued(state):
+    frames = []
+    while not state._events.empty():
+        frames.append(state._deliver(state._events.get_nowait()))
+    return frames
+
+
+def test_liveness_that_keeps_the_account_current_hands_the_runner_an_owner_cut():
+    # GLYDE-477 (2 Dec 01:42:57, 02:37:27, 02:39:09): the runner's risk guard keeps its own copy
+    # of the account, refreshed only by an owner cut or an order placement. Liveness kept the
+    # stream's account current, so a quiet owner tripped stale_account after account_age.
+    state = installed()
+    queued(state)
+    state.consume(liveness(evaluated=5))
+    assert queued(state) == [{"channel": "mmOwner", "fills": [], "closed": [], "transfer": None}]
+
+
+def test_liveness_that_does_not_cover_the_account_hands_the_runner_nothing():
+    state = installed()
+    queued(state)
+    state.consume(liveness(evaluated=5, owner=5))
+    assert queued(state) == []
+
+
 def test_liveness_does_not_refresh_an_account_it_does_not_cover():
     state = installed()
     state._account = replace(state._account, received_at=time.monotonic() - 9.5)
