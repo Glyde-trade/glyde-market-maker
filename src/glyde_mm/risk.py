@@ -1066,8 +1066,16 @@ class RiskManagedClient:
                 reason = "order_refused" if refused else "order_outcome_unknown"
                 try:
                     await self._cancel_and_halt(reason)
+                except VenueSweepDeferred as deferred:
+                    # gmm#217: every original is proven closed; only the sweep awaits a snapshot.
+                    if refused or not self._proven_by_sweep(error):
+                        raise error from deferred
+                    raise deferred from error
                 except Exception as cleanup_error:
                     raise error from cleanup_error
+                if not refused and self._proven_by_sweep(error):
+                    # The halt sweep proved the placement closed: reconnect and reconcile.
+                    raise StreamDisconnected("order outcome proven closed") from error
                 if refused:
                     raise RiskViolation(reason) from error
                 raise

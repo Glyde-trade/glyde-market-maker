@@ -547,3 +547,49 @@ async def test_live_stop_while_glyde_is_not_ready_latches_quotes_without_cancell
     assert state["execution"]["reason"] == "cancel_outcome_unknown"
     assert len(state["execution"]["originals"]) == 2
     assert any("not READY" in line and "2 quote(s) latched" in line for line in reports)
+
+
+class SleepingClocks:
+    """time.time and time.monotonic for a host that sleeps: macOS stops monotonic, Windows not."""
+
+    def __init__(self):
+        self.wall, self.monotonic = 1_700_000_000.0, 100.0
+
+    def tick(self, seconds=0.25):
+        self.wall += seconds
+        self.monotonic += seconds
+
+    def suspend(self, seconds, *, monotonic_counts_sleep=False):
+        self.wall += seconds
+        if monotonic_counts_sleep:
+            self.monotonic += seconds
+
+
+@pytest.mark.parametrize("monotonic_counts_sleep", [False, True])
+def test_a_host_suspend_between_ticks_is_detected_once(monotonic_counts_sleep):
+    from glyde_mm.runner import HostSuspended, SuspendDetector
+
+    clocks = SleepingClocks()
+    detector = SuspendDetector(wall=lambda: clocks.wall, monotonic=lambda: clocks.monotonic)
+    for _ in range(8):
+        clocks.tick()
+        detector.check()
+    clocks.suspend(31 * 60 + 26, monotonic_counts_sleep=monotonic_counts_sleep)
+    with pytest.raises(HostSuspended) as suspended:
+        detector.check()
+    assert 31 * 60 <= suspended.value.seconds <= 32 * 60
+    clocks.tick()
+    detector.check()  # The wake is reported once; ticking resumes normally.
+
+
+def test_a_slow_tick_or_small_clock_step_is_not_a_suspend():
+    from glyde_mm.runner import SUSPEND_GAP_SECONDS, SuspendDetector
+
+    clocks = SleepingClocks()
+    detector = SuspendDetector(wall=lambda: clocks.wall, monotonic=lambda: clocks.monotonic)
+    clocks.tick(SUSPEND_GAP_SECONDS / 2)
+    detector.check()
+    clocks.suspend(SUSPEND_GAP_SECONDS / 2)  # An NTP step, not a sleep.
+    detector.check()
+    clocks.wall -= 3600  # A backwards wall step is never a suspend.
+    detector.check()

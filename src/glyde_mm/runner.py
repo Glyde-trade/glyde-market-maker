@@ -132,6 +132,42 @@ RECONNECT_MAX_SECONDS = 30.0
 # Quotes stay up through a planned read rotation at least this long before they are swept.
 ROTATION_KEEP_SECONDS = 30.0
 WATCHDOG_PING_SECONDS = 5.0
+# A loop tick this much later than scheduled means the host slept (lid closed, suspend).
+SUSPEND_GAP_SECONDS = 30.0
+
+
+class HostSuspended(StreamDisconnected):
+    """The host slept with quotes resting unattended: pull them and reconcile on wake."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(f"host suspended for {seconds:.0f}s")
+        self.seconds = seconds
+
+
+class SuspendDetector:
+    """Notices a host suspend between loop ticks.
+
+    macOS and Linux stop time.monotonic during sleep while time.time keeps going, so a wake
+    shows as wall time outrunning monotonic; where monotonic counts sleep, as a long tick.
+    """
+
+    def __init__(
+        self,
+        *,
+        wall: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._wall, self._monotonic = wall, monotonic
+        self._last = wall(), monotonic()
+
+    def check(self) -> None:
+        wall, monotonic = self._wall(), self._monotonic()
+        last_wall, last_monotonic = self._last
+        self._last = wall, monotonic
+        ticked = monotonic - last_monotonic
+        slept = max(wall - last_wall - ticked, ticked)
+        if slept >= SUSPEND_GAP_SECONDS:
+            raise HostSuspended(slept)
 
 
 async def systemd_heartbeat() -> None:
@@ -870,6 +906,7 @@ async def _run_session(
                 reported = logged = None
                 detector, checked = MissedCloseDetector(), time.monotonic()
                 while not stop.is_set():
+                    suspend.check()
                     now = time.monotonic()
                     if paper is not None and now - refreshed >= min(
                         2.0, limits.account_age_seconds / 2
@@ -943,6 +980,7 @@ async def _run_session(
 
             async def watchdog() -> None:
                 while True:
+                    suspend.check()
                     if live is not None:
                         live.check()
                     async with market_lock:
@@ -950,8 +988,11 @@ async def _run_session(
                         await managed.check_liveness()
                     await asyncio.sleep(0.25)
 
+            suspend = SuspendDetector()
+
             async def serve() -> StreamDisconnected | None:
-                nonlocal tasks
+                nonlocal tasks, suspend
+                suspend = SuspendDetector()  # Time spent reconnecting is not a suspend.
                 tasks = [
                     asyncio.create_task(receive_books()),
                     asyncio.create_task(drive()),
@@ -971,7 +1012,9 @@ async def _run_session(
                         if not stop.is_set() or str(error) != "client_closed":
                             raise
                     except StreamDisconnected as error:
-                        dropped = dropped or error
+                        # A wake's dead socket fails too; the suspend is the reason.
+                        suspended = isinstance(error, HostSuspended)
+                        dropped = error if suspended else dropped or error
                     except TimeoutError:
                         # A late read (e.g. the owner cut after a cancel) pauses and reconnects.
                         dropped = dropped or StreamDisconnected("live read deadline passed")
@@ -1051,9 +1094,9 @@ async def _run_session(
                     # A planned rotation keeps quotes and strategies; the new socket's snapshot
                     # adopts them when it shows exactly the quotes the strategies hold.
                     sweep_due = time.monotonic() + max(keep_quotes, ROTATION_KEEP_SECONDS)
-                elif keep_quotes and not isinstance(dropped, StaleAccount):
+                elif keep_quotes and not isinstance(dropped, (StaleAccount, HostSuspended)):
                     # Resting quotes stay up through a short outage; reconnect reconciles them.
-                    # Without a fresh account the bot cannot price its exposure: pull them.
+                    # Without a fresh account, or after a sleep, the bot cannot price them.
                     sweep_due = time.monotonic() + keep_quotes
                 else:
                     for strategy in strategies.values():
@@ -1220,10 +1263,15 @@ async def _run_session(
                     journal.emit("disconnected")
                     if isinstance(dropped, StreamFault):
                         journal.emit("stream_fault", **dropped.fields())
+                if isinstance(dropped, HostSuspended):
+                    report(
+                        f"{config.mode.upper()}: host was suspended for "
+                        f"{dropped.seconds / 60:.0f} min; pulling quotes and reconciling"
+                    )
                 await retire(dropped)
                 failing_since = time.monotonic()  # A sweep waiting out a halt is not counted.
                 retry_after = _retry_floor(dropped)
-                if not rotating:
+                if not rotating and not isinstance(dropped, HostSuspended):
                     report(
                         f"{config.mode.upper()}: stream disconnected ({_failure_label(dropped)}); "
                         + (
