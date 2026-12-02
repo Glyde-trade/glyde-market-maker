@@ -1,14 +1,23 @@
 """gmm#191: a cancel whose outcome the venue later proves closed never ends the run."""
 
 import asyncio
+from dataclasses import replace
+from decimal import Decimal as D
 from types import SimpleNamespace
 
 import pytest
+from test_multi_symbol import guard as multi_guard
 from test_risk import FakeClient, guard
 
 from glyde_mm.client import OutcomeUnknown
-from glyde_mm.models import CancelRequest, HistoricalOrder
-from glyde_mm.risk import OUTCOME_LATCHES, RiskManagedClient, RiskViolation
+from glyde_mm.models import (
+    CancelRequest,
+    HistoricalOrder,
+    OpenOrder,
+    OrderRequest,
+    bot_client_order_id,
+)
+from glyde_mm.risk import OUTCOME_LATCHES, RiskManagedClient, RiskViolation, StaleMarket
 
 
 class LostReceipts(FakeClient):
@@ -91,5 +100,78 @@ def test_a_cancel_identity_mismatch_stops_even_when_history_clears_the_latch():
         proof, _ = history_proof(g, unavailable_first=0)
         with pytest.raises(RiskViolation, match="cancel_identity_mismatch"):
             await managed(g, Mismatched(), proof).cancel_orders([CancelRequest("BTC", "84")])
+
+    asyncio.run(scenario())
+
+
+class UnknownSweep(FakeClient):
+    """Order cancels land; the first `lost` venue cancel-alls come back outcome-unknown."""
+
+    def __init__(self, lost, orders):
+        super().__init__()
+        self.lost, self.orders = lost, orders
+        self.cancel_result = "already_closed"
+
+    async def cancel_all(self, symbol=None):
+        self.all_cancels += 1
+        if self.lost > 0:
+            self.lost -= 1
+            raise OutcomeUnknown("exchange outcome unknown; reconcile the original request")
+
+
+def leftover(symbol="BTC"):
+    return OpenOrder("78", symbol, "buy", D("0.01"), D("90"), bot_client_order_id())
+
+
+def test_a_reconnect_sweep_latch_the_halt_sweep_resolves_continues_the_run():
+    # gmm#217 (0.7.28): a reconnect's sweep came back outcome-unknown, the halt sweep then
+    # logged "resolved", and the run still stopped on cancel_outcome_unknown.
+    async def scenario():
+        g, _ = guard()
+        g.set_open_orders([leftover()])
+        proof, calls = history_proof(g, unavailable_first=0)
+        client = UnknownSweep(lost=1, orders=[leftover()])
+        await managed(g, client, proof).cancel_all("BTC")
+        assert g.halted is None and g.execution_cancellations(None) == ()
+        assert client.all_cancels == 2 and len(calls) == 1
+        assert not g.open_orders
+
+    asyncio.run(scenario())
+
+
+def test_a_reconnect_sweep_the_venue_never_proves_closed_still_stops():
+    async def scenario():
+        g, _ = guard()
+        g.set_open_orders([leftover()])
+        proof, _ = history_proof(g, unavailable_first=99)
+        client = UnknownSweep(lost=99, orders=[leftover()])
+        with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
+            await managed(g, client, proof).cancel_all("BTC")
+        assert g.halted == "cancel_outcome_unknown" and g.execution_cancellations(None)
+
+    asyncio.run(scenario())
+
+
+def test_a_stale_market_sweep_the_halt_sweep_resolves_pauses_only_that_market():
+    # The same latch on a stale market's isolation sweep: proven, it pauses that market.
+    async def scenario():
+        g = multi_guard()
+        g.books["ETH"] = replace(g.books["ETH"], received_at=90)
+        g.set_open_orders([leftover("ETH")])
+        proof, _ = history_proof(g, unavailable_first=0)
+        client = UnknownSweep(lost=1, orders=[leftover("ETH")])
+        client.current_account = g.account_state
+        risk = RiskManagedClient(
+            client,
+            g,
+            order_proof=proof,
+            proof_window_seconds=0,
+            cleanup_symbols=("BTC", "ETH"),
+            isolate_stale_markets=True,
+        )
+        with pytest.raises(StaleMarket):
+            await risk.place_orders([OrderRequest("BTC", "buy", D("0.01"), D(99))])
+        assert g.halted is None and g.execution_cancellations(None) == ()
+        assert not client.placed
 
     asyncio.run(scenario())
