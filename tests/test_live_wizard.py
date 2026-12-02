@@ -388,8 +388,8 @@ async def test_real_fake_client_paper_then_signed_live_and_timer_cleanup(tmp_pat
         == 0
     )
     assert stages == ["paper", "live"]
-    assert actions == ["order", "cancel", "cancel"]
-    assert sequenced.sequence == 4  # Baseline plus each signed order/cancel commit.
+    assert actions == ["order", "cancel"]  # Both quotes cancel in one batch (gmm#217).
+    assert sequenced.sequence == 3  # Baseline plus each signed order/cancel commit.
     assert {sub["type"] for sub in sequenced.socket.subscriptions} == {
         "l2Book",
         "clearinghouseState",
