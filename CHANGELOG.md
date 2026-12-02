@@ -4,6 +4,12 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- A live run no longer drops with `live stream baseline or predecessor missing` at the hourly
+  funding cut. While funding settles, Glyde skips the account (`clearinghouseState`) in a live
+  owner update and keeps sending orders and fills. The bot now keeps its last account for that
+  update and takes the settled one when it arrives. On 2 Dec this restarted the team's bot at
+  08:00, 09:00 and 10:00 (GLYDE-477).
+
 ## [0.7.43]
 
 - Closing the terminal window the bot runs in now stops it the way Ctrl-C does: it cancels its own
