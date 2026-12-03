@@ -310,6 +310,9 @@ Together with the five execution keys, this is every `PureMarketMakingConfig` ke
 | `inventory_price_skew_bps` | `0` | 0..1000 basis points. Moves both quotes away from the side growing the position, linearly to this many basis points at a full-range position; never inside `minimum_spread` of the real mid. |
 | `quiet_before_hour_seconds` | `0` | 0..600 seconds before each UTC hour to hold the resting quotes and place or cancel nothing. Set it to 10 to avoid Glyde's hourly funding cut. |
 | `quiet_after_hour_seconds` | `0` | 0..600 seconds after each UTC hour to hold the resting quotes and place or cancel nothing. Set it to 5 to avoid Glyde's hourly funding cut. |
+| `fast_market_pause_bps` | `0` | 0..1000 basis points; 0 is off. While the quote centre (the Hyperliquid reference with `reference_source: hyperliquid`, else Glyde's mid) has moved more than this, high to low, within `fast_market_window_seconds`, the bot cancels its quotes and places nothing, fills included. It says so once in the log, and again when it resumes. On 3 Dec, 25 with the defaults below would have paused through most of the 05:20–06:10 drop; calm hours peaked at 28 bp in a minute, so it can also pause briefly on a rare calm spike. |
+| `fast_market_window_seconds` | `60` | 1..600-second trailing window the fast-market move is measured over. |
+| `fast_market_calm_seconds` | `120` | 0..3600 seconds the move must stay at or under `fast_market_pause_bps` before quoting resumes. |
 | `price_ceiling` | null | Positive quote-reference ceiling; suppress bids at/above it. |
 | `price_floor` | null | Positive quote-reference floor; suppress asks at/below it; must be below ceiling. |
 | `ping_pong_enabled` | false | Streaming paper only: alternate the eligible side on identified tracked fills; live/book-only replay refuse. |
