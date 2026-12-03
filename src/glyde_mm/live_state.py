@@ -204,6 +204,8 @@ class LiveStateClient:
         self._cancelled: dict[str, str] = {}
         self._awaiting: dict[str, OrderResult] = {}
         self._known: dict[str, OrderRequest] = {}
+        # Orders whose own placement receipt said filled: they never rested, so never cancel them.
+        self._filled_at_receipt: set[str] = set()
         # The frame being validated, so a rejection can name its channel and sequence.
         self._frame: dict[str, object] = {}
         self._skipped_orders: set[str] = set()
@@ -349,6 +351,8 @@ class LiveStateClient:
             if result.status in {"resting", "filled"} and result.order_id:
                 self._known[result.order_id] = order
                 self._awaiting[result.order_id] = result
+                if result.status == "filled":
+                    self._filled_at_receipt.add(result.order_id)
                 if len(self._known) > 8192:
                     self.invalidate("live order evidence budget exceeded")
                     raise OneApiError("live order evidence budget exceeded")
@@ -373,7 +377,7 @@ class LiveStateClient:
                 results.append(
                     CancelResult("already_closed", request.order_id, request.client_order_id)
                 )
-            elif oid in self._terminal and oid in self._known:
+            elif (oid in self._terminal or oid in self._filled_at_receipt) and oid in self._known:
                 if self._known[oid].symbol != request.symbol:
                     raise OneApiError("cancel symbol mismatch")
                 results.append(

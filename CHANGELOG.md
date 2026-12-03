@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.54]
+
+- Cleanup after a dropped stream no longer tries to cancel an order whose own placement receipt
+  said it filled. On 3 Dec at 17:19 UTC a fast-market flatten filled, the stream dropped a second
+  later before Glyde's owner update marked the order terminal, and cleanup's cancel of the filled
+  order was refused: the run ended with `cancel_outcome_unknown (live cleanup cancellation
+  unconfirmed)`. A filled order never rests, so it is now treated as already closed.
+
 ## [0.7.53]
 
 - The fast-market flatten log marks its limit the right way round: a sell's limit is the lowest

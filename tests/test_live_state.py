@@ -16,7 +16,7 @@ from market_receipt import approved_market
 from glyde_mm.client import OneApiClient, OneApiError
 from glyde_mm.config import Config, RiskConfig
 from glyde_mm.live_state import LiveStateClient
-from glyde_mm.models import BOT_CLOID_PREFIX, CancelRequest, OrderRequest
+from glyde_mm.models import BOT_CLOID_PREFIX, CancelRequest, OrderRequest, OrderResult
 
 OWNER = "0x" + "1" * 40
 KEY = "0x" + "3" * 64
@@ -154,6 +154,34 @@ async def test_gap_stops_reads_writes_but_attempts_known_cancel_without_resnapsh
         assert fake.ledger.info({"type": "openOrders", "user": OWNER}) == []
         assert len([r for r in fake.requests if r.get("action", {}).get("type") == "order"]) == 1
         assert [r.get("type") for r in fake.requests if "type" in r] == ["meta"]
+    finally:
+        await finish(http, state, stream)
+
+
+async def test_cleanup_after_a_gap_does_not_cancel_an_order_that_filled_at_its_receipt(monkeypatch):
+    # 3 Dec 17:19: an IOC flatten filled, the stream dropped before the owner cut marked it
+    # terminal, and cleanup's cancel of the filled order was refused, ending the run.
+    fake, http, source, state, stream = await started(monkeypatch)
+    try:
+        cloid = "0x" + "b" * 32
+
+        async def filled(orders):
+            return [OrderResult("filled", "777", cloid, filled_quantity=D("0.1"))]
+
+        monkeypatch.setattr(source, "place_orders", filled)
+        ioc = OrderRequest("BTC", "sell", D("0.1"), D(99), cloid, reduce_only=True)
+        await state.place_orders([replace(ioc, time_in_force="Ioc")])
+        fake.emit_owner(skip=1)
+        await asyncio.sleep(0)
+        sent = []
+
+        async def cancel(requests):
+            sent.extend(requests)
+            return []
+
+        monkeypatch.setattr(source, "cancel_orders", cancel)
+        await state.cancel_all("BTC")
+        assert sent == []
     finally:
         await finish(http, state, stream)
 
