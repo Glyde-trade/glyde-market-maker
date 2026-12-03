@@ -79,3 +79,9 @@ class ExternalReference:
         if deviation > self.max_deviation_bps:
             raise RiskViolation("reference_deviation")
         return mid * (1 + self.skew_bps / 10000)
+
+    def top(self, glyde_book: Book) -> tuple[Decimal, Decimal]:
+        """Hyperliquid's best bid and ask, unskewed, under the same checks as center."""
+        self.center(glyde_book)
+        assert self.book is not None
+        return self.book.bids[0].price, self.book.asks[0].price

@@ -57,6 +57,18 @@ def test_duplicate_source_does_not_reanchor_arrival_freshness():
         ref.update(book(timestamp=1000, received=6))
 
 
+def test_top_is_hyperliquids_unskewed_best_bid_and_ask_under_the_same_checks():
+    now = 2
+    ref = reference(skew="5", clock=lambda: now)
+    ref.update(book())
+    assert ref.top(book("100.4")) == (D("99.99"), D("100.01"))
+    with pytest.raises(RiskViolation, match="reference_deviation"):
+        ref.top(book("101"))
+    now = 6
+    with pytest.raises(RiskViolation, match="reference_stale"):
+        ref.top(book())
+
+
 def test_external_center_and_postonly_filter_use_actual_glyde_bbo():
     ref = reference()
     ref.update(book("100.2"))

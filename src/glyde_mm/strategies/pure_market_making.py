@@ -10,7 +10,7 @@ import math
 import re
 from collections import Counter, deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from time import monotonic
 from time import time as wall_time
@@ -47,8 +47,12 @@ class StrategyContext:
     price_tick: Decimal
     quantity_step: Decimal
     min_notional: Decimal = ZERO
+    # The risk guard's per-order cap; a flatten sends only what fits under it.
+    max_order_notional: Decimal | None = None
     clock: Callable[[], float] = monotonic
     quote_center: Callable[[Book], Decimal] | None = None
+    # The quote centre's best bid and ask when it is an external reference (Hyperliquid).
+    quote_top: Callable[[Book], tuple[Decimal, Decimal]] | None = None
     # Told once, in plain words, why a side of the book has no quote (GLYDE-438).
     report: Callable[[str], object] | None = None
 
@@ -71,6 +75,10 @@ REFUSED_RETRY_MAX_SECONDS = 4.0
 # Each refused retry steps back a quote spread, doubling up to this many spreads.
 REFUSED_STEP_MAX_SPREADS = 8
 _WOULD_CROSS = re.compile(r"would (?:have immediately matched|cross)", re.IGNORECASE)
+# An IOC that found nothing to match: Glyde's code and text, and the paper exchange's text.
+_IOC_UNFILLED = re.compile(r"could not immediately match|no executable liquidity", re.IGNORECASE)
+FLATTEN_RETRY_SECONDS = 30.0
+FLATTENS_PER_PAUSE = 2
 
 
 def would_cross(result: OrderResult) -> bool:
@@ -122,11 +130,21 @@ class PureMarketMakingConfig:
     fast_market_pause_bps: Decimal = ZERO
     fast_market_window_seconds: float = 60.0
     fast_market_calm_seconds: float = 120.0
+    # When a pause starts with the position more than this (base units) from its target, send one
+    # reduce-only IOC toward the target, priced at most this many bp beyond the top; 0 is off.
+    fast_market_flatten_threshold: Decimal = ZERO
+    fast_market_flatten_bps: Decimal = Decimal("10")
 
     def __post_init__(self) -> None:
         require_decimal(self.fast_market_pause_bps, "fast_market_pause_bps")
         if self.fast_market_pause_bps > 1000:
             raise ValueError("fast_market_pause_bps must be within 0..1000")
+        require_decimal(self.fast_market_flatten_threshold, "fast_market_flatten_threshold")
+        if self.fast_market_flatten_threshold and not self.fast_market_pause_bps:
+            raise ValueError("fast_market_flatten_threshold requires fast_market_pause_bps")
+        require_decimal(self.fast_market_flatten_bps, "fast_market_flatten_bps")
+        if not 1 <= self.fast_market_flatten_bps <= 200:
+            raise ValueError("fast_market_flatten_bps must be within 1..200")
         for name, low, high in (
             ("fast_market_window_seconds", 1, 600),
             ("fast_market_calm_seconds", 0, 3600),
@@ -327,6 +345,11 @@ def quantized_order(
     return OrderRequest(context.symbol, side, quantity, price)  # type: ignore[arg-type]
 
 
+def plain(value: Decimal | None) -> str:
+    """A Decimal as plain digits without trailing zeros, e.g. 0.00056 or 56120."""
+    return "?" if value is None else format(value.normalize(), "f")
+
+
 def lifted_to_minimum(
     context: StrategyContext, side: str, price: Decimal, quantity: Decimal
 ) -> Decimal:
@@ -379,6 +402,10 @@ class PureMarketMakingStrategy:
         self._mids: deque[tuple[float, Decimal]] = deque()
         self._fast_market = False
         self._calm_since: float | None = None
+        # This pause's start, flatten orders sent, and whether its flattening is finished.
+        self._paused_at = 0.0
+        self._flattens = 0
+        self._flatten_done = False
         self._lock = asyncio.Lock()
 
     def _quote_mid(self, book: Book) -> Decimal | None:
@@ -701,6 +728,7 @@ class PureMarketMakingStrategy:
                         and self.context.clock() >= self._throttled_until
                     ):
                         await self._cancel_active()
+                    await self._flatten(book)
                 except RateLimited as error:
                     self._throttle(error)
                 except BaseException:
@@ -818,6 +846,7 @@ class PureMarketMakingStrategy:
             self._calm_since = None
             if not self._fast_market:
                 self._fast_market = True
+                self._paused_at, self._flattens, self._flatten_done = now, 0, False
                 window = self.config.fast_market_window_seconds
                 say(
                     f"{self.context.symbol}: fast market ({move:.0f} bp in {window:g} s);"
@@ -834,6 +863,104 @@ class PureMarketMakingStrategy:
                 self._needs_refresh = True
                 say(f"{self.context.symbol}: market calm for {calm:g} s; quoting resumed")
         return self._fast_market
+
+    async def _flatten(self, book: Book | None) -> None:
+        """Send this pause's next reduce-only IOC toward the inventory target, if one is due."""
+        threshold = self.config.fast_market_flatten_threshold
+        now = self.context.clock()
+        if (
+            threshold == ZERO
+            or self._flatten_done
+            or self._flattens >= FLATTENS_PER_PAUSE
+            or (self._flattens and now - self._paused_at < FLATTEN_RETRY_SECONDS)
+            or book is None
+            or self._active  # Quotes go first: their cancel waits on quiet time or a throttle.
+            or self._in_hourly_quiet()
+            or now < self._throttled_until
+            or self._action_budget() < 1
+        ):
+            return
+        account = await self.context.client.account()
+        if self.blocked:
+            return
+        position = account.positions.get(self.context.symbol, ZERO)
+        target = self._inventory_target(account, book)
+        excess = None if target is None else position - target
+        if excess is None or abs(excess) <= threshold:
+            self._flatten_done = excess is not None
+            return
+        self._flatten_done = True  # A skip ends this pause's flattening.
+        side = "sell" if excess > ZERO else "buy"
+        held = position if side == "sell" else -position
+        top = self._flatten_top(book)
+        cap = self.config.fast_market_flatten_bps / Decimal(10000)
+        quantity = min(abs(excess), held)
+        order = None
+        if held <= ZERO:
+            state = "flat" if position == ZERO else "opposite"
+            skip = f"a reduce-only {side} cannot move a {state} position toward its target"
+        elif top is None:
+            skip = "the Hyperliquid reference is unavailable"
+        else:
+            limit = top[0] * (ONE - cap) if side == "sell" else top[1] * (ONE + cap)
+            if self.context.max_order_notional is not None:
+                # Priced as the risk guard prices it: the higher of the limit and Glyde's ask.
+                fits = self.context.max_order_notional / max(limit, book.asks[0].price)
+                quantity = min(quantity, fits)
+            order = quantized_order(self.context, side, limit, quantity)
+            skip = f"{side} {plain(quantity)} is below Glyde's minimum order value"
+        if order is None:
+            self._say_flatten(f"skipped: {skip}")
+            return
+        order = replace(
+            order, client_order_id=bot_client_order_id(), reduce_only=True, time_in_force="Ioc"
+        )
+        self._flatten_done = False
+        self._record_actions(1)
+        results = await self.context.client.place_orders([order])
+        self._flattens += 1
+        if len(results) != 1 or results[0].client_order_id not in (None, order.client_order_id):
+            raise RuntimeError("order outcome unknown")
+        result = results[0]
+        if result.status == "filled":
+            # Its fill reaches on_fill like any other; the position is read fresh each time.
+            outcome = f"filled {plain(result.filled_quantity)} @ {plain(result.average_price)}"
+        elif result.status == "rejected" and (
+            result.code == "IOC_NO_MATCH" or _IOC_UNFILLED.search(result.error or "")
+        ):
+            outcome = "unfilled (IOC cancelled)"
+        elif result.status == "rejected":
+            outcome = f"refused: {result.error or 'no reason given'}"
+        else:
+            raise RuntimeError("order outcome unknown")  # An IOC never rests.
+        mark = "≤" if side == "sell" else "≥"
+        self._say_flatten(
+            f"{self._flattens}/{FLATTENS_PER_PAUSE}: {side} {plain(order.quantity)}"
+            f" @ {mark}{plain(order.price)} IOC reduce-only; {outcome}"
+        )
+
+    def _say_flatten(self, text: str) -> None:
+        if self.context.report is not None:
+            self.context.report(f"{self.context.symbol}: fast market flatten {text}")
+
+    def _inventory_target(self, account: Account, book: Book) -> Decimal | None:
+        if self.config.inventory_target_base_ratio is None:
+            return self.config.inventory_target_position
+        mid = book.mid
+        if mid is None or account.equity is None or account.equity <= ZERO:
+            return None
+        return account.equity * self.config.inventory_target_base_ratio / mid
+
+    def _flatten_top(self, book: Book) -> tuple[Decimal, Decimal] | None:
+        """The best bid and ask of the book the quote centre comes from."""
+        if self.config.reference_source != "hyperliquid":
+            return book.bids[0].price, book.asks[0].price
+        if self.context.quote_top is None:
+            return None
+        try:
+            return self.context.quote_top(book)
+        except RiskViolation:
+            return None
 
     def _in_hourly_quiet(self) -> bool:
         into_hour = wall_time() % 3600
