@@ -45,6 +45,18 @@ def test_exact_deviation_boundary_and_signed_fixed_skew():
     assert ref.center(book()) == D("99.95")
 
 
+def test_a_deviation_stop_logs_both_mids_and_their_ages(caplog):
+    # 3 Dec 09:39:37: the stop named no prices, so which venue lagged could not be told.
+    ref = reference(clock=lambda: 4)
+    ref.update(book())
+    with pytest.raises(RiskViolation, match="reference_deviation"):
+        ref.center(book("101", timestamp=3500, received=3))
+    assert caplog.messages == [
+        "reference_deviation 100.0 bp > 50 bp: Glyde mid 101.00 (source 0.5 s old, held 1.0 s),"
+        " Hyperliquid mid 100.00 (source 2.0 s old, held 2.0 s)"
+    ]
+
+
 def test_duplicate_source_does_not_reanchor_arrival_freshness():
     now = 2
     ref = reference(clock=lambda: now)

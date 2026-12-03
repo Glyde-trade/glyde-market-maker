@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.52]
+
+- A `reference_deviation` stop now logs both mids, the gap and how old each book was, at source
+  and since it arrived. On 3 Dec at 09:39:37 UTC, during a 265 bp Hyperliquid minute, the bot
+  stopped with only the reason, so whether Glyde's book or the Hyperliquid reference lagged could
+  not be told.
+
 ## [0.7.51]
 
 - The live-host quote watchdog no longer restarts a bot in a long fast-market pause. It looked for

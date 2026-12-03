@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from .models import Book
 from .risk import RiskViolation
 
 HYPERLIQUID_PUBLIC_URL = "https://api.hyperliquid.xyz"
+_LOG = logging.getLogger("glyde_mm")
 
 
 class ExternalReference:
@@ -77,8 +79,22 @@ class ExternalReference:
             raise RiskViolation("reference_invalid")
         deviation = abs(glyde_mid - mid) / mid * 10000
         if deviation > self.max_deviation_bps:
+            # Both sides with their ages, so the log shows which venue lagged (3 Dec 09:39).
+            _LOG.warning(
+                "reference_deviation %.1f bp > %s bp: Glyde mid %s (%s), Hyperliquid mid %s (%s)",
+                deviation,
+                self.max_deviation_bps,
+                glyde_mid,
+                self._ages(glyde_book),
+                mid,
+                self._ages(book),
+            )
             raise RiskViolation("reference_deviation")
         return mid * (1 + self.skew_bps / 10000)
+
+    def _ages(self, book: Book) -> str:
+        source = self.wall_clock() - book.timestamp_ms / 1000
+        return f"source {source:.1f} s old, held {self.clock() - book.received_at:.1f} s"
 
     def top(self, glyde_book: Book) -> tuple[Decimal, Decimal]:
         """Hyperliquid's best bid and ask, unskewed, under the same checks as center."""
