@@ -4,6 +4,15 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.48]
+
+- One failed read no longer ends a live run with `transport_error: One API transport failed`
+  (gmm#233). On 3 Dec at 08:10 UTC a tight-ladder run lost the connection on one of its periodic
+  open-order checks and stopped. A read that loses its connection, or that Glyde answers with a 5xx
+  or 429, is now treated as a stream drop: the bot reconnects with backoff, reconciles its orders
+  from a fresh snapshot and order history, and resumes quoting. It still stops if the reconnect
+  window passes. An order or cancel whose connection fails is still an unknown outcome to reconcile,
+  never resent.
 - The live-host quote watchdog (`deploy/watchdog/`) now ships with the bot. It restarts a bot that
   is running but has had no resting quotes for 5 minutes, and it no longer counts a fast-market
   pause as a stall: on 3 Dec it restarted the team's bot four minutes into a pause.

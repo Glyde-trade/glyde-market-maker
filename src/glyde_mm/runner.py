@@ -1081,9 +1081,9 @@ async def _run_session(
                     # Retire on receipts alone; the next connection's snapshot reconciles.
                     live.invalidate("live stream retired", disconnected=True)
                 for result in results:
-                    if isinstance(result, Exception) and not isinstance(
-                        result, (StreamDisconnected, TimeoutError)
-                    ):
+                    # The task serve() took as the drop (a socket, deadline or transient read
+                    # failure) is the reason for this retire, not a second fault (gmm#233).
+                    if isinstance(result, Exception) and not reconnectable(result):
                         if stop.is_set():
                             return
                         raise result
