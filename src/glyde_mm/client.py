@@ -82,6 +82,10 @@ class EngineUnavailable(ActionRefused):
     """Glyde refused an exchange action because its engine is halted or not ready."""
 
 
+class ReadTransportFailed(OneApiError):
+    """A read lost its connection before any answer; nothing changed, so reconnect and re-read."""
+
+
 class OutcomeUnknown(OneApiError):
     """A submitted action may have committed; reconcile, do not blindly re-sign/retry."""
 
@@ -250,7 +254,10 @@ def reconnectable(error: BaseException) -> bool:
     """Socket drops, deferred subscriptions and transient admission failures; never refusals."""
     if isinstance(error, OneApiHTTPError):
         return error.status_code == 429 or error.status_code >= 500
-    return isinstance(error, (StreamDisconnected, OSError, TimeoutError, WebSocketException))
+    return isinstance(
+        error,
+        (StreamDisconnected, ReadTransportFailed, OSError, TimeoutError, WebSocketException),
+    )
 
 
 # Socket admission retries must finish inside the runner's 10s first-book window.
@@ -543,7 +550,7 @@ class OneApiClient:
                 raise OutcomeUnknown(
                     "exchange transport failed; reconcile the original request"
                 ) from None
-            raise OneApiError("One API transport failed") from None
+            raise ReadTransportFailed("One API transport failed") from None
         if not private and not action:
             self.public_clock = None
             try:
