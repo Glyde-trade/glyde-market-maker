@@ -4,6 +4,16 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.47]
+
+- New `fast_market_pause_bps`, `fast_market_window_seconds` and `fast_market_calm_seconds`
+  strategy settings, off by default. When the price the bot quotes around moves more than the
+  threshold within the window, the bot pulls its quotes and places nothing until the move has
+  stayed under it for the calm period. On 3 Dec, from 05:00 to 06:10 UTC, BTC fell 3.4%; the bot
+  kept re-quoting into the drop and took 189 fills and a loss of 1.08 in an hour. A 25 bp threshold
+  over 60 s with 120 s of calm would have paused it through most of the 05:20–06:10 drop. Calm
+  hours that day peaked at 28 bp in a minute, so it can also pause briefly on a rare calm spike.
+
 ## [0.7.46]
 
 - A read-credential rotation that lands while the bot is placing quotes no longer stops the run

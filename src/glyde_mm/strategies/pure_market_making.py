@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -117,8 +117,27 @@ class PureMarketMakingConfig:
     # resting quotes are held (2 Dec: an order straddling the funding cut latched Glyde).
     quiet_before_hour_seconds: float = 0.0
     quiet_after_hour_seconds: float = 0.0
+    # Pull every quote while the quote centre moves more than this many bp within the window, and
+    # quote again once it stays under for the calm seconds (3 Dec: 189 fills into a 3.4% drop).
+    fast_market_pause_bps: Decimal = ZERO
+    fast_market_window_seconds: float = 60.0
+    fast_market_calm_seconds: float = 120.0
 
     def __post_init__(self) -> None:
+        require_decimal(self.fast_market_pause_bps, "fast_market_pause_bps")
+        if self.fast_market_pause_bps > 1000:
+            raise ValueError("fast_market_pause_bps must be within 0..1000")
+        for name, low, high in (
+            ("fast_market_window_seconds", 1, 600),
+            ("fast_market_calm_seconds", 0, 3600),
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int | float)
+                or not low <= value <= high
+            ):
+                raise ValueError(f"{name} must be seconds in {low}..{high}")
         for name in ("quiet_before_hour_seconds", "quiet_after_hour_seconds"):
             value = getattr(self, name)
             if (
@@ -357,6 +376,9 @@ class PureMarketMakingStrategy:
         self._last_action_at = -math.inf
         self._throttled_until = 0.0
         self._rate_backoff = 0.0
+        self._mids: deque[tuple[float, Decimal]] = deque()
+        self._fast_market = False
+        self._calm_since: float | None = None
         self._lock = asyncio.Lock()
 
     def _quote_mid(self, book: Book) -> Decimal | None:
@@ -671,6 +693,20 @@ class PureMarketMakingStrategy:
             self._last_tick = now
             clock_start = self.context.clock()
             book = self.book
+            if self._in_fast_market(book):
+                try:
+                    if (
+                        self._active
+                        and not self._in_hourly_quiet()
+                        and self.context.clock() >= self._throttled_until
+                    ):
+                        await self._cancel_active()
+                except RateLimited as error:
+                    self._throttle(error)
+                except BaseException:
+                    self.blocked = True
+                    raise
+                return
             if book is not None and (
                 self.config.price_floor is not None or self.config.price_ceiling is not None
             ):
@@ -760,6 +796,44 @@ class PureMarketMakingStrategy:
             finally:
                 if not self.blocked:
                     self._report_unquoted()
+
+    def _in_fast_market(self, book: Book | None) -> bool:
+        """Whether the quote centre moves too fast to quote; says so once on each change."""
+        threshold = self.config.fast_market_pause_bps
+        if threshold == ZERO or book is None:
+            return self._fast_market
+        try:
+            mid = self._quote_mid(book)
+        except RiskViolation:
+            return self._fast_market  # An unusable reference is the refresh path's to report.
+        assert mid is not None
+        now = self.context.clock()
+        self._mids.append((now, mid))
+        while now - self._mids[0][0] > self.config.fast_market_window_seconds:
+            self._mids.popleft()
+        low = min(sample for _, sample in self._mids)
+        move = (max(sample for _, sample in self._mids) - low) / low * 10000
+        say = self.context.report or (lambda line: None)
+        if move > threshold:
+            self._calm_since = None
+            if not self._fast_market:
+                self._fast_market = True
+                window = self.config.fast_market_window_seconds
+                say(
+                    f"{self.context.symbol}: fast market ({move:.0f} bp in {window:g} s);"
+                    " quotes pulled"
+                )
+                # The pull line stands for both sides' "no quote" lines until quoting resumes.
+                self.unquoted = {"buy": "fast market pause", "sell": "fast market pause"}
+                self._reported = dict(self.unquoted)
+        elif self._fast_market:
+            self._calm_since = now if self._calm_since is None else self._calm_since
+            calm = self.config.fast_market_calm_seconds
+            if now - self._calm_since >= calm:
+                self._fast_market, self._calm_since = False, None
+                self._needs_refresh = True
+                say(f"{self.context.symbol}: market calm for {calm:g} s; quoting resumed")
+        return self._fast_market
 
     def _in_hourly_quiet(self) -> bool:
         into_hour = wall_time() % 3600

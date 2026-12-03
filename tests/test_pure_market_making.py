@@ -700,3 +700,106 @@ async def test_hourly_quiet_window_holds_quotes_and_places_nothing(monkeypatch):
 def test_hourly_quiet_window_refuses_bad_seconds(seconds):
     with pytest.raises(ValueError, match="quiet"):
         PureMarketMakingConfig(quiet_before_hour_seconds=seconds)
+
+
+def fast_market(**options):
+    # 3 Dec 05:00-06:10: BTC fell 3.4% and re-quoting into the move cost 189 fills.
+    clock = [0.0]
+    client, s = setup(order_refresh_time=60, fast_market_pause_bps=D(25), **options)
+    lines = []
+    s.context = replace(s.context, clock=lambda: clock[0], report=lines.append)
+
+    async def tick(t, mid=None):
+        clock[0] = float(t)
+        if mid is not None:
+            await s.on_book(book(mid, timestamp=t + 1))
+        await s.on_tick(float(t))
+
+    return client, s, lines, tick
+
+
+async def test_a_fast_market_pulls_the_quotes_and_says_so_once():
+    c, s, lines, tick = fast_market()
+    await tick(0, "100")
+    await tick(10, "100.3")
+    assert [name for name, _ in c.calls] == ["place", "cancel"]
+    assert {r.order_id for r in c.calls[-1][1]} == {"1-0", "1-1"}
+    assert lines == ["BTC: fast market (30 bp in 60 s); quotes pulled"]
+    assert s._active == {}
+    assert s.unquoted == {"buy": "fast market pause", "sell": "fast market pause"}
+    await tick(11, "100.4")
+    assert [name for name, _ in c.calls] == ["place", "cancel"] and len(lines) == 1
+
+
+async def test_a_fast_market_places_nothing_after_a_fill_or_a_close():
+    c, s, lines, tick = fast_market()
+    await tick(0, "100")
+    await s.on_fill(Fill("BTC", "buy", D(1), D(99), "1-0", trade_id="t1"))
+    await tick(1, "100.3")
+    s.on_order_closed("1-1", "canceled")
+    await s.on_fill(Fill("BTC", "sell", D(1), D(102), "1-1", trade_id="t2"))
+    await tick(2)
+    await tick(30, "100.5")
+    assert "place" not in [name for name, _ in c.calls[1:]]
+    assert len(lines) == 1
+
+
+async def test_quoting_resumes_once_the_market_stays_calm():
+    c, s, lines, tick = fast_market()
+    await tick(0, "100")
+    await tick(10, "100.3")
+    await tick(61)  # The window now holds only 100.3: calm from here.
+    await tick(120, "100.6")  # 30 bp again inside the window: calm starts over.
+    await tick(180)  # The window holds only 100.6: calm from here.
+    await tick(299)
+    assert [name for name, _ in c.calls] == ["place", "cancel"]
+    await tick(300)
+    assert [name for name, _ in c.calls] == ["place", "cancel", "place"]
+    assert lines == [
+        "BTC: fast market (30 bp in 60 s); quotes pulled",
+        "BTC: market calm for 120 s; quoting resumed",
+    ]
+    await tick(361)
+    assert len(lines) == 2 and len(s._active) == 2
+
+
+async def test_a_move_under_the_threshold_keeps_quoting():
+    c, s, lines, tick = fast_market()
+    await tick(0, "100")
+    await tick(10, "100.2")
+    await tick(20, "99.98")
+    assert [name for name, _ in c.calls] == ["place"] and lines == []
+
+
+async def test_the_fast_market_pause_is_off_by_default():
+    c, s = setup(order_refresh_time=60)
+    lines = []
+    s.context = replace(s.context, report=lines.append)
+    assert s.config.fast_market_pause_bps == 0
+    await s.on_book(book("100", timestamp=1))
+    await s.on_tick(0)
+    await s.on_book(book("103", timestamp=2))
+    s._needs_refresh = True
+    await s.on_tick(1)
+    assert [name for name, _ in c.calls] == ["place", "cancel", "place"] and lines == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"fast_market_pause_bps": D(-1)},
+        {"fast_market_pause_bps": D(1001)},
+        {"fast_market_pause_bps": D("NaN")},
+        {"fast_market_pause_bps": 25},
+        {"fast_market_window_seconds": 0},
+        {"fast_market_window_seconds": 601},
+        {"fast_market_window_seconds": True},
+        {"fast_market_window_seconds": float("nan")},
+        {"fast_market_calm_seconds": -1},
+        {"fast_market_calm_seconds": 3601},
+        {"fast_market_calm_seconds": True},
+    ],
+)
+def test_fast_market_settings_refuse_bad_values(options):
+    with pytest.raises(ValueError, match="fast_market"):
+        PureMarketMakingConfig(**options)
