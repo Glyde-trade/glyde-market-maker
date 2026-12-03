@@ -215,6 +215,54 @@ def test_an_order_over_the_position_cap_is_dropped_and_the_rest_are_sent():
     asyncio.run(scenario())
 
 
+def test_a_filled_order_rereads_the_account_instead_of_leaving_it_stale():
+    # 3 Dec 09:04: each filled flatten IOC left no account behind, so the watchdog's next
+    # check_fresh raised StaleAccount and the run reconnected.
+    async def scenario():
+        g, _ = guard()
+        raw = FakeClient()
+        raw.result = "filled"
+        filled = Account(positions={"BTC": D("0.04")})
+        send = raw.place_orders
+
+        async def fill(orders):
+            raw.current_account = filled
+            return await send(orders)
+
+        raw.place_orders = fill
+        client = RiskManagedClient(raw, g)
+        await client.place_orders([Order()])
+        assert g.account_state is filled
+        g.check_fresh("BTC")
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_read_after_a_fill_leaves_no_account_to_quote_on():
+    async def scenario():
+        g, _ = guard()
+        raw = FakeClient()
+        raw.result = "filled"
+        client = RiskManagedClient(raw, g)
+        read = raw.account
+        reads = [0]
+
+        async def late():
+            reads[0] += 1
+            if reads[0] > 2:
+                raise TimeoutError("owner cut late")
+            return await read()
+
+        raw.account = late
+        [result] = await client.place_orders([Order()])
+        assert result.status == "filled"
+        assert g.account_state is None and g.halted is None and not g.pending
+        with pytest.raises(StaleAccount):
+            g.check_fresh("BTC")
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("status", ["timeout", "unknown"])
 def test_unknown_send_retains_original_ids_and_never_resends(status):
     async def scenario():

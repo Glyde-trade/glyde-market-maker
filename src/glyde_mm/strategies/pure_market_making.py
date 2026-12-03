@@ -864,6 +864,20 @@ class PureMarketMakingStrategy:
                 say(f"{self.context.symbol}: market calm for {calm:g} s; quoting resumed")
         return self._fast_market
 
+    def inherit_pause(self, previous: object) -> None:
+        """Take over a retired strategy's fast-market pause and its flatten count.
+
+        3 Dec 08:39: a reconnect rebuilt the strategy mid-pause and it quoted into the move.
+        """
+        if not isinstance(previous, PureMarketMakingStrategy):
+            return
+        self._mids = deque(previous._mids)
+        self._fast_market, self._calm_since = previous._fast_market, previous._calm_since
+        self._paused_at, self._flattens = previous._paused_at, previous._flattens
+        self._flatten_done = previous._flatten_done
+        if self._fast_market:
+            self.unquoted, self._reported = dict(previous.unquoted), dict(previous._reported)
+
     async def _flatten(self, book: Book | None) -> None:
         """Send this pause's next reduce-only IOC toward the inventory target, if one is due."""
         threshold = self.config.fast_market_flatten_threshold
