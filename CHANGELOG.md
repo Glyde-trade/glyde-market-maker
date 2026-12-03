@@ -4,7 +4,7 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
-## [0.7.49]
+## [0.7.50]
 
 - A filled fast-market flatten no longer drops the stream. On 3 Dec at 09:04 and 09:06 UTC each
   filled flatten was followed at once by `stream disconnected (StaleAccount)` and a full reconnect:
