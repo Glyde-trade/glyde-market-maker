@@ -4,6 +4,12 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.53]
+
+- The fast-market flatten log marks its limit the right way round: a sell's limit is the lowest
+  price it accepts (`sell 0.00047 @ ≥52691`), a buy's the highest (`buy 0.00047 @ ≤53127`).
+  0.7.48–0.7.52 printed them reversed.
+
 ## [0.7.52]
 
 - A `reference_deviation` stop now logs both mids, the gap and how old each book was, at source

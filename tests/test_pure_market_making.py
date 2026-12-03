@@ -836,7 +836,7 @@ async def test_a_pause_flattens_a_long_with_one_reduce_only_ioc_sell_below_the_b
     assert order.reduce_only and order.time_in_force == "Ioc" and order.client_order_id
     assert lines[-2:] == [
         "BTC: fast market (30 bp in 60 s); quotes pulled",
-        "BTC: fast market flatten 1/2: sell 2 @ ≤99.21 IOC reduce-only; filled 2 @ 99.21",
+        "BTC: fast market flatten 1/2: sell 2 @ ≥99.21 IOC reduce-only; filled 2 @ 99.21",
     ]
     # The long quotes only an ask; its place, its cancel and the flatten count to the budget.
     assert len(s._action_times) == 3
@@ -852,7 +852,7 @@ async def test_a_pause_flattens_a_short_with_a_buy_above_the_ask():
     assert (order.side, order.quantity, order.price) == ("buy", D(2), D("101.40"))
     assert order.reduce_only and order.time_in_force == "Ioc"
     assert lines[-1] == (
-        "BTC: fast market flatten 1/2: buy 2 @ ≥101.4 IOC reduce-only; filled 2 @ 101.4"
+        "BTC: fast market flatten 1/2: buy 2 @ ≤101.4 IOC reduce-only; filled 2 @ 101.4"
     )
 
 
@@ -866,7 +866,7 @@ async def test_a_flatten_stays_within_the_order_size_cap():
     [order] = iocs(c)
     assert (order.side, order.quantity, order.price) == ("sell", D("1.480"), D("99.21"))
     assert lines[-1] == (
-        "BTC: fast market flatten 1/2: sell 1.48 @ ≤99.21 IOC reduce-only; filled 1.48 @ 99.21"
+        "BTC: fast market flatten 1/2: sell 1.48 @ ≥99.21 IOC reduce-only; filled 1.48 @ 99.21"
     )
 
 
@@ -886,7 +886,7 @@ async def test_a_second_flatten_follows_30_s_into_the_pause_and_never_a_third():
     await tick(0, "100")
     await tick(10, "100.3")
     assert lines[-1] == (
-        "BTC: fast market flatten 1/2: sell 2 @ ≤99.21 IOC reduce-only; unfilled (IOC cancelled)"
+        "BTC: fast market flatten 1/2: sell 2 @ ≥99.21 IOC reduce-only; unfilled (IOC cancelled)"
     )
     await tick(39)
     assert len(iocs(c)) == 1
@@ -900,7 +900,7 @@ async def test_a_second_flatten_follows_30_s_into_the_pause_and_never_a_third():
     await tick(40)
     assert len(iocs(c)) == 2
     assert lines[-1] == (
-        "BTC: fast market flatten 2/2: sell 2 @ ≤99.21 IOC reduce-only; filled 0.5 @ 99.25"
+        "BTC: fast market flatten 2/2: sell 2 @ ≥99.21 IOC reduce-only; filled 0.5 @ 99.25"
     )
     await tick(70)
     await tick(100)
@@ -1099,7 +1099,7 @@ async def test_the_risk_layer_sends_a_reduce_only_ioc_flatten_within_max_positio
         await s.on_tick()
         assert (await raw.account()).positions.get("BTC", D(0)) == 0
         assert lines[-1] == (
-            "BTC: fast market flatten 1/2: sell 1 @ ≤99.21 IOC reduce-only; filled 1 @ 99.3"
+            "BTC: fast market flatten 1/2: sell 1 @ ≥99.21 IOC reduce-only; filled 1 @ 99.3"
         )
         assert not s.blocked and client.guard.halted is None
         # The runner's watchdog checks this next; a stale account there reconnected the run.

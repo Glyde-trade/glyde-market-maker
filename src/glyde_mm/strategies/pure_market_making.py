@@ -947,7 +947,7 @@ class PureMarketMakingStrategy:
             outcome = f"refused: {result.error or 'no reason given'}"
         else:
             raise RuntimeError("order outcome unknown")  # An IOC never rests.
-        mark = "≤" if side == "sell" else "≥"
+        mark = "≥" if side == "sell" else "≤"  # A sell's limit is its floor, a buy's its ceiling.
         self._say_flatten(
             f"{self._flattens}/{FLATTENS_PER_PAUSE}: {side} {plain(order.quantity)}"
             f" @ {mark}{plain(order.price)} IOC reduce-only; {outcome}"
