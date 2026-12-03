@@ -906,8 +906,11 @@ class RiskManagedClient:
         )
         if self.metrics:
             self.metrics.refused(reason, count)
-        if isinstance(error, StaleAccount):
-            return  # Nothing was sent; the runner treats it as a drop and retires quotes.
+        if isinstance(error, StreamDisconnected):
+            # Nothing was sent; the runner retires or keeps quotes for the drop, and its
+            # reconnect reconciles them. A halt sweep here could not confirm its cancels while
+            # the stream is down, and latched cancel_outcome_unknown (gmm#229).
+            return
         if (
             self.isolate_stale_markets
             and isinstance(error, StaleMarket)
