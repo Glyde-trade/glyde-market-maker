@@ -4,6 +4,10 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- The live-host quote watchdog (`deploy/watchdog/`) now ships with the bot. It restarts a bot that
+  is running but has had no resting quotes for 5 minutes, and it no longer counts a fast-market
+  pause as a stall: on 3 Dec it restarted the team's bot four minutes into a pause.
+
 ## [0.7.47]
 
 - New `fast_market_pause_bps`, `fast_market_window_seconds` and `fast_market_calm_seconds`

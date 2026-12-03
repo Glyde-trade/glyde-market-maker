@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart glyde-mm-live when it stops quoting
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/glyde-mm-watchdog

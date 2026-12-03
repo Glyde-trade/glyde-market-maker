@@ -1,0 +1,44 @@
+#!/bin/bash
+# Restarts glyde-mm-live.service when it is up but has had no resting gmm1-tagged orders on
+# Glyde for 5 consecutive checks (one per minute). systemd already restarts it on exit;
+# this covers a process that is alive but not quoting. Logs go to the journal.
+set -euo pipefail
+unit=glyde-mm-live.service
+owner=$(awk -F"'" '/^owner:/ {print $2}' "${GLYDE_MM_CONFIG:-/var/lib/glyde-mm/bot.yaml}")
+state=${GLYDE_MM_WATCHDOG_STATE:-/run/glyde-mm-watchdog.misses}
+systemctl is-active --quiet "$unit" || { rm -f "$state"; exit 0; }
+since=$(systemctl show -p ActiveEnterTimestampMonotonic --value "$unit")
+now=$(awk '{printf "%d", $1 * 1000000}' /proc/uptime)
+(( now - since > 180000000 )) || exit 0
+
+# While Glyde is halted or degraded, no quotes is expected; the bot waits that out itself.
+health=$(curl --silent --max-time 10 https://api.glyde.trade/v1/health | jq -r '.state // empty' || true)
+if [ "$health" != READY ]; then
+  rm -f "$state"
+  echo "Glyde health ${health:-unreachable}; not counting a miss" >&2
+  exit 0
+fi
+
+# A fast-market pause (glyde-mm 0.7.47) pulls every quote on purpose until the market calms.
+pause=$(journalctl -u "$unit" --since "-30min" --no-pager -o cat 2>/dev/null \
+  | grep -E "fast market \(|market calm for" | tail -n 1 || true)
+if [[ "$pause" == *"fast market ("* ]]; then
+  rm -f "$state"
+  echo "glyde-mm in a fast-market pause; not counting a miss" >&2
+  exit 0
+fi
+
+orders=$(curl --fail --silent --show-error --max-time 15 -X POST https://api.glyde.trade/v1/info \
+  -H 'content-type: application/json' -d "{\"type\":\"openOrders\",\"user\":\"$owner\"}") || {
+  echo "openOrders read failed; not counting a miss" >&2; exit 0; }
+quoting=$(jq '[.[] | select((.cloid // "") | startswith("0x676d6d31"))] | length' <<<"$orders")
+if (( quoting > 0 )); then rm -f "$state"; exit 0; fi
+
+misses=$(( $(cat "$state" 2>/dev/null || echo 0) + 1 ))
+echo "$misses" >"$state"
+echo "glyde-mm active but no resting gmm1 orders (miss $misses/5)" >&2
+if (( misses >= 5 )); then
+  echo "restarting $unit: no quotes for 5 checks" >&2
+  rm -f "$state"
+  systemctl restart "$unit"
+fi
