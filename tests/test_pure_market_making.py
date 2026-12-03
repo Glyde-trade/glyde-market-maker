@@ -36,6 +36,13 @@ class Client:
         self.place_gate = None
         self.serial = 0
         self.on_account = None
+        self.ioc = lambda order: OrderResult(
+            "filled",
+            f"ioc-{self.serial}",
+            order.client_order_id,
+            filled_quantity=order.quantity,
+            average_price=order.price,
+        )
 
     async def account(self):
         if self.on_account:
@@ -43,8 +50,11 @@ class Client:
         return self.current
 
     async def place_orders(self, orders):
-        self.calls.append(("place", tuple(orders)))
         self.serial += 1
+        if any(o.time_in_force == "Ioc" for o in orders):
+            self.calls.append(("ioc", tuple(orders)))
+            return [self.ioc(o) for o in orders]
+        self.calls.append(("place", tuple(orders)))
         if self.place_gate:
             await self.place_gate.wait()
         if self.outcome == "timeout":
@@ -803,3 +813,274 @@ async def test_the_fast_market_pause_is_off_by_default():
 def test_fast_market_settings_refuse_bad_values(options):
     with pytest.raises(ValueError, match="fast_market"):
         PureMarketMakingConfig(**options)
+
+
+def flattening(position, threshold="0.5", **options):
+    # 3 Dec 07:13-08:13: a +0.0006 BTC long rode an 86 bp fall through the pause.
+    c, s, lines, tick = fast_market(fast_market_flatten_threshold=D(threshold), **options)
+    c.current = replace(c.current, positions={"BTC": D(position)})
+    return c, s, lines, tick
+
+
+def iocs(client):
+    return [order for name, orders in client.calls if name == "ioc" for order in orders]
+
+
+async def test_a_pause_flattens_a_long_with_one_reduce_only_ioc_sell_below_the_bid():
+    c, s, lines, tick = flattening("2")
+    await tick(0, "100")
+    await tick(10, "100.3")  # Bid 99.3: the cap is 10 bp under it, rounded away from the bid.
+    assert [name for name, _ in c.calls] == ["place", "cancel", "ioc"]
+    [order] = iocs(c)
+    assert (order.side, order.quantity, order.price) == ("sell", D(2), D("99.21"))
+    assert order.reduce_only and order.time_in_force == "Ioc" and order.client_order_id
+    assert lines[-2:] == [
+        "BTC: fast market (30 bp in 60 s); quotes pulled",
+        "BTC: fast market flatten 1/2: sell 2 @ ≤99.21 IOC reduce-only; filled 2 @ 99.21",
+    ]
+    # The long quotes only an ask; its place, its cancel and the flatten count to the budget.
+    assert len(s._action_times) == 3
+    await tick(11, "100.4")
+    assert len(iocs(c)) == 1 and not s.blocked
+
+
+async def test_a_pause_flattens_a_short_with_a_buy_above_the_ask():
+    c, s, lines, tick = flattening("-2")
+    await tick(0, "100")
+    await tick(10, "100.3")
+    [order] = iocs(c)
+    assert (order.side, order.quantity, order.price) == ("buy", D(2), D("101.40"))
+    assert order.reduce_only and order.time_in_force == "Ioc"
+    assert lines[-1] == (
+        "BTC: fast market flatten 1/2: buy 2 @ ≥101.4 IOC reduce-only; filled 2 @ 101.4"
+    )
+
+
+async def test_a_flatten_stays_within_the_order_size_cap():
+    # The risk guard refuses an order over max_order_notional, priced at the higher of the
+    # limit and Glyde's best ask, so the flatten sells only what fits; the retry takes the rest.
+    c, s, lines, tick = flattening("2")
+    s.context = replace(s.context, max_order_notional=D(150))
+    await tick(0, "100")
+    await tick(10, "100.3")
+    [order] = iocs(c)
+    assert (order.side, order.quantity, order.price) == ("sell", D("1.480"), D("99.21"))
+    assert lines[-1] == (
+        "BTC: fast market flatten 1/2: sell 1.48 @ ≤99.21 IOC reduce-only; filled 1.48 @ 99.21"
+    )
+
+
+async def test_a_position_within_the_threshold_is_not_flattened():
+    c, s, lines, tick = flattening("0.5")
+    await tick(0, "100")
+    await tick(10, "100.3")
+    await tick(45)
+    assert iocs(c) == [] and len(lines) == 1
+
+
+async def test_a_second_flatten_follows_30_s_into_the_pause_and_never_a_third():
+    c, s, lines, tick = flattening("2")
+    c.ioc = lambda order: OrderResult(
+        "rejected", None, order.client_order_id, "order refused: IOC no match", "IOC_NO_MATCH"
+    )
+    await tick(0, "100")
+    await tick(10, "100.3")
+    assert lines[-1] == (
+        "BTC: fast market flatten 1/2: sell 2 @ ≤99.21 IOC reduce-only; unfilled (IOC cancelled)"
+    )
+    await tick(39)
+    assert len(iocs(c)) == 1
+    c.ioc = lambda order: OrderResult(
+        "filled",
+        "9",
+        order.client_order_id,
+        filled_quantity=D("0.5"),
+        average_price=D("99.25"),
+    )
+    await tick(40)
+    assert len(iocs(c)) == 2
+    assert lines[-1] == (
+        "BTC: fast market flatten 2/2: sell 2 @ ≤99.21 IOC reduce-only; filled 0.5 @ 99.25"
+    )
+    await tick(70)
+    await tick(100)
+    assert len(iocs(c)) == 2 and not s.blocked
+
+
+async def test_no_second_flatten_once_the_position_is_back_within_the_threshold():
+    c, s, lines, tick = flattening("2")
+    await tick(0, "100")
+    await tick(10, "100.3")
+    c.current = replace(c.current, positions={"BTC": D("0.3")})
+    await tick(40)
+    assert len(iocs(c)) == 1
+
+
+async def test_each_new_pause_may_flatten_again():
+    c, s, lines, tick = flattening("2", fast_market_calm_seconds=0)
+    await tick(0, "100")
+    await tick(10, "100.3")
+    await tick(80)  # Calm: quoting resumes.
+    await tick(90, "100.7")
+    assert len(iocs(c)) == 2
+
+
+@pytest.mark.parametrize(
+    ("target", "position", "side", "quantity"),
+    [
+        ("1", "3", "sell", "2"),  # Down to the target, never through it.
+        ("-1", "2", "sell", "2"),  # Reduce-only stops at flat: never crosses zero.
+        ("1", "-2", "buy", "2"),
+        ("-1", "-3", "buy", "2"),
+    ],
+)
+async def test_a_flatten_never_passes_the_target_or_zero(target, position, side, quantity):
+    c, s, _, tick = flattening(position, inventory_target_position=D(target))
+    await tick(0, "100")
+    await tick(10, "100.3")
+    [order] = iocs(c)
+    assert (order.side, order.quantity, order.reduce_only) == (side, D(quantity), True)
+
+
+async def test_a_flatten_toward_a_target_beyond_flat_has_nothing_to_reduce():
+    c, s, lines, tick = flattening("0", inventory_target_position=D(1))
+    await tick(0, "100")
+    await tick(10, "100.3")
+    assert iocs(c) == []
+    assert lines[-1] == (
+        "BTC: fast market flatten skipped: a reduce-only buy cannot move a flat position"
+        " toward its target"
+    )
+
+
+async def test_a_flatten_too_small_for_glyde_is_skipped_and_says_why():
+    c, s, lines, tick = flattening("2")
+    s.context = replace(s.context, min_notional=D(1000))
+    await tick(0, "100")
+    await tick(10, "100.3")
+    await tick(45)
+    assert iocs(c) == []
+    assert lines[-1] == (
+        "BTC: fast market flatten skipped: sell 2 is below Glyde's minimum order value"
+    )
+
+
+async def test_a_refused_flatten_is_reported():
+    c, s, lines, tick = flattening("2")
+    c.ioc = lambda order: OrderResult("rejected", None, order.client_order_id, "max_position")
+    await tick(0, "100")
+    await tick(10, "100.3")
+    assert lines[-1].endswith("; refused: max_position") and not s.blocked
+
+
+@pytest.mark.parametrize("failure", ["unknown", "timeout"])
+async def test_an_unknown_flatten_outcome_freezes_the_strategy(failure):
+    c, s, _, tick = flattening("2")
+    if failure == "unknown":
+        c.ioc = lambda order: OrderResult("unknown", None, order.client_order_id)
+    else:
+
+        def lost(order):
+            raise TimeoutError("accepted, response lost")
+
+        c.ioc = lost
+    await tick(0, "100")
+    with pytest.raises((RuntimeError, TimeoutError)):
+        await tick(10, "100.3")
+    assert s.blocked
+
+
+async def test_the_hyperliquid_reference_top_prices_the_flatten():
+    clock = [0.0]
+    lines = []
+    client = Client()
+    client.current = replace(client.current, positions={"BTC": D(2)})
+    context = StrategyContext(
+        client,
+        "BTC",
+        D("0.01"),
+        D("0.001"),
+        clock=lambda: clock[0],
+        quote_center=lambda b: b.mid,
+        quote_top=lambda b: (D(98), D(102)),
+        report=lines.append,
+    )
+    config = PureMarketMakingConfig(
+        order_amount=D(1),
+        bid_spread=D("0.01"),
+        ask_spread=D("0.02"),
+        reference_source="hyperliquid",
+        fast_market_pause_bps=D(25),
+        fast_market_flatten_threshold=D("0.5"),
+        fast_market_flatten_bps=D(20),
+    )
+    s = PureMarketMakingStrategy(context, config)
+    for t, mid in ((0, "100"), (10, "100.3")):
+        clock[0] = float(t)
+        await s.on_book(book(mid, timestamp=t + 1))
+        await s.on_tick(float(t))
+    [order] = iocs(client)
+    assert (order.side, order.price) == ("sell", D("97.81"))  # 98 x (1 - 20 bp), not Glyde's bid.
+
+
+async def test_flatten_on_pause_is_off_by_default():
+    assert PureMarketMakingConfig().fast_market_flatten_threshold == 0
+    assert PureMarketMakingConfig().fast_market_flatten_bps == 10
+    c, s, _, tick = fast_market()
+    c.current = replace(c.current, positions={"BTC": D(5)})
+    await tick(0, "100")
+    await tick(10, "100.3")
+    await tick(45)
+    assert iocs(c) == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"fast_market_flatten_threshold": D(-1)},
+        {"fast_market_flatten_threshold": D("NaN")},
+        {"fast_market_flatten_threshold": 1},
+        {"fast_market_flatten_bps": D(0)},
+        {"fast_market_flatten_bps": D(201)},
+        {"fast_market_flatten_bps": D("NaN")},
+        {"fast_market_flatten_bps": 10},
+    ],
+)
+def test_fast_market_flatten_settings_refuse_bad_values(options):
+    with pytest.raises(ValueError, match="fast_market_flatten"):
+        PureMarketMakingConfig(fast_market_pause_bps=D(25), **options)
+
+
+def test_flatten_on_pause_needs_the_pause():
+    with pytest.raises(ValueError, match="fast_market_flatten_threshold"):
+        PureMarketMakingConfig(fast_market_flatten_threshold=D(1))
+
+
+async def test_the_risk_layer_sends_a_reduce_only_ioc_flatten_within_max_position():
+    from glyde_mm.models import Trade
+
+    raw, client, s, clock = await managed_paper_strategy(
+        fast_market_pause_bps=D(25), fast_market_flatten_threshold=D("0.5")
+    )
+    lines = []
+    s.context = replace(s.context, report=lines.append)
+    try:
+        await s.on_tick()
+        clock[0] = 1000.001
+        await raw.on_trade(Trade("BTC", "sell", D(1), D(98), 1000001, "into-the-bid"))
+        await s.on_fill(raw.fills[-1])
+        assert (await raw.account()).positions["BTC"] == 1
+        clock[0] = 1000.5
+        moved = replace(book("100.3", timestamp=1000500), received_at=1000.5)
+        await raw.on_book(moved)
+        client.guard.update_book(moved)
+        await s.on_book(moved)
+        await s.on_tick()
+        assert (await raw.account()).positions.get("BTC", D(0)) == 0
+        assert lines[-1] == (
+            "BTC: fast market flatten 1/2: sell 1 @ ≤99.21 IOC reduce-only; filled 1 @ 99.3"
+        )
+        assert not s.blocked and client.guard.halted is None
+    finally:
+        await s.stop()
+        await client.close()

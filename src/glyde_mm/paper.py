@@ -271,17 +271,26 @@ class PaperExchange:
             remaining = self._match(oid, order, budgets[key]) if crosses else order.quantity
             if remaining and order.time_in_force != "Ioc":
                 self._rest(oid, replace(order, quantity=remaining))
-                status: Literal["resting", "filled"] = "resting"
-            elif remaining == order.quantity:
-                self._remember_terminal(oid, order)
+                result.append(OrderResult("resting", oid, order.client_order_id))
+                continue
+            self._remember_terminal(oid, order)
+            if remaining == order.quantity:
                 result.append(
                     OrderResult("rejected", oid, order.client_order_id, "no executable liquidity")
                 )
                 continue
-            else:
-                self._remember_terminal(oid, order)
-                status = "filled"
-            result.append(OrderResult(status, oid, order.client_order_id))
+            fills = [fill for fill in self.fills if fill.order_id == oid]
+            size = sum((fill.quantity for fill in fills), Decimal(0))
+            value = sum((fill.quantity * fill.price for fill in fills), Decimal(0))
+            result.append(
+                OrderResult(
+                    "filled",
+                    oid,
+                    order.client_order_id,
+                    filled_quantity=size,
+                    average_price=value / size,
+                )
+            )
         return result
 
     async def cancel_orders(self, orders: Sequence[CancelRequest]) -> list[CancelResult]:

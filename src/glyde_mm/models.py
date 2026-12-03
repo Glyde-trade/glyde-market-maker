@@ -114,6 +114,9 @@ class OrderResult:
     error: str | None = None
     # Glyde's stable refusal code (response.data.codes), e.g. POST_ONLY_WOULD_CROSS.
     code: str | None = None
+    # A filled receipt's size (totalSz, at most the order's) and average price (avgPx).
+    filled_quantity: Decimal | None = None
+    average_price: Decimal | None = None
 
 
 @dataclass(frozen=True)
