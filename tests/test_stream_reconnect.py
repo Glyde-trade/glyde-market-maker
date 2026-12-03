@@ -5,6 +5,7 @@ import json
 import socket
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from decimal import Decimal as D
 
 import httpx
@@ -15,6 +16,7 @@ from glyde_mm.client import OneApiClient
 from glyde_mm.config import Config, RiskConfig
 from glyde_mm.paper import PaperExchange
 from glyde_mm.runner import risk_state_path, run
+from glyde_mm.strategies import create_strategy
 from glyde_mm.testing import FakeOneApiServer
 
 
@@ -74,7 +76,7 @@ def events(directory):
 
 
 @asynccontextmanager
-async def session(directory, selected):
+async def session(directory, selected, strategy_factory=create_strategy):
     venue, paper, stop, lines = Venue(), Paper(selected.paper_balance), asyncio.Event(), []
     async with httpx.AsyncClient(transport=venue.http_transport()) as http:
         source = OneApiClient(selected, http_client=http, connect_ws=venue.connect_ws)
@@ -84,6 +86,7 @@ async def session(directory, selected):
                 state_directory=directory,
                 client_factory=lambda _: source,
                 paper_factory=lambda _: paper,
+                strategy_factory=strategy_factory,
                 stop_event=stop,
                 report=lines.append,
             )
@@ -117,6 +120,33 @@ async def test_paper_drop_reconnects_resubscribes_and_resumes_quoting(tmp_path, 
     assert reconnected["attempts"] == 1 and reconnected["downtime_ms"] >= 0
     assert rows[-1]["event"] == "run_ended" and rows[-1]["outcome"] == "stopped"
     assert await paper.open_orders() == []
+
+
+async def test_a_reconnect_mid_pause_keeps_the_pause_and_its_flatten_count(tmp_path, monkeypatch):
+    # 3 Dec 08:39: the rebuilt strategy quoted inside the pause and could flatten again.
+    monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.05)
+    selected = config()
+    selected = replace(
+        selected, strategy_config={**selected.strategy_config, "fast_market_pause_bps": "25"}
+    )
+    built = []
+
+    def factory(name, context, values):
+        built.append(create_strategy(name, context, values))
+        return built[-1]
+
+    async with session(tmp_path, selected, factory) as (venue, paper, task, stop, lines):
+        await until(task, lambda: len(paper.open_before_place) == 1)
+        paused = built[0]
+        paused._fast_market, paused._flattens, paused._flatten_done = True, 2, True
+        paused._paused_at = paused.context.clock()
+        venue.advance_time(1)
+        await venue.disconnect()
+        await until(task, lambda: len(built) == 2)
+        await asyncio.sleep(0.6)  # Several drive ticks on the rebuilt strategy.
+        assert built[1]._fast_market and built[1]._flattens == 2 and built[1]._flatten_done
+        assert len(paper.open_before_place) == 1 and await paper.open_orders() == []
+        assert not task.done()
 
 
 async def test_explicit_stop_during_backoff_exits_promptly(tmp_path, monkeypatch):

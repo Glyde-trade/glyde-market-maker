@@ -1042,15 +1042,15 @@ class RiskManagedClient:
                     self.metrics.refused(
                         "venue_rejected", sum(r.status == "rejected" for r in results)
                     )
-                if not skipped:
-                    return results
-                # Report in the caller's order, the dropped over-cap orders as rejected.
-                by_key = {row.client_order_id: row for row in skipped}
-                by_key.update(
-                    (order.client_order_id, row)
-                    for order, row in zip(prepared, results, strict=True)
-                )
-                return [by_key[key] for key in requested]
+                outcome = results
+                if skipped:
+                    # Report in the caller's order, the dropped over-cap orders as rejected.
+                    by_key = {row.client_order_id: row for row in skipped}
+                    by_key.update(
+                        (order.client_order_id, row)
+                        for order, row in zip(prepared, results, strict=True)
+                    )
+                    outcome = [by_key[key] for key in requested]
             except BaseException as error:
                 if not dispatched:
                     # Nothing reached Glyde, so no outcome is unknown: e.g. a peer book expiring
@@ -1088,6 +1088,12 @@ class RiskManagedClient:
                 if refused:
                     raise RiskViolation(reason) from error
                 raise
+            if self.guard.account_state is None:
+                # A fill moved the position: re-read it now (the live read waits for the fill's
+                # owner cut). If that fails the account stays unset: a StaleAccount drop follows.
+                with suppress(Exception):
+                    self.guard.update_account(await self.client.account())
+            return outcome
 
     async def cancel_orders(self, orders: Sequence[CancelRequest]) -> list[CancelResult]:
         async with self._lock:

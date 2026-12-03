@@ -628,6 +628,8 @@ async def _run_session(
             on_refusal=log_refusal,
         )
         strategies: dict[str, Strategy] = {}
+        # Strategies a drop retired: their rebuilt successors keep a fast-market pause (3 Dec).
+        retired: dict[str, Strategy] = {}
         stream: AsyncGenerator[JsonObject, None] | None = None
         reference_stream: AsyncGenerator[JsonObject, None] | None = None
         resources = AsyncExitStack()
@@ -714,6 +716,11 @@ async def _run_session(
                             raise RiskViolation("reference_disconnected") from None
                 return books
 
+            def carry_pause(strategy: Strategy, previous: Strategy | None) -> None:
+                inherit = getattr(strategy, "inherit_pause", None)
+                if inherit is not None and previous is not None:
+                    inherit(previous)
+
             async def start_quoting(books: dict[str, Book], first: bool) -> None:
                 nonlocal cleanup_allowed
                 for book in books.values():
@@ -753,6 +760,7 @@ async def _run_session(
                     strategy = strategy_factory(
                         market_config.strategy, context, market_config.strategy_config
                     )
+                    carry_pause(strategy, retired.get(symbol))
                     strategies[symbol] = strategy
                     await strategy.on_book(initial)
                     report(
@@ -760,6 +768,7 @@ async def _run_session(
                         "with shared account risk limits"
                     )
                     journal.emit("strategy_started")
+                retired.clear()  # Kept until every market started: a failed start retries.
 
             market_lock = asyncio.Lock()
             paused: dict[str, str] = {}
@@ -810,9 +819,9 @@ async def _run_session(
                             quote_top=references[symbol].top if symbol in references else None,
                             report=quote_gap_report,
                         )
-                        strategies[symbol] = strategy_factory(
-                            policy.strategy, context, policy.strategy_config
-                        )
+                        rebuilt = strategy_factory(policy.strategy, context, policy.strategy_config)
+                        carry_pause(rebuilt, strategies[symbol])
+                        strategies[symbol] = rebuilt
                         await strategies[symbol].on_book(book)
                         del paused[symbol]
                         paused_ms = round((time.monotonic() - paused_since.pop(symbol)) * 1000)
@@ -1040,6 +1049,7 @@ async def _run_session(
             async def retire_strategies() -> None:
                 for strategy in strategies.values():
                     await strategy.stop()
+                retired.update(strategies)
                 strategies.clear()
                 paused.clear()
                 paused_since.clear()
@@ -1106,6 +1116,7 @@ async def _run_session(
                     for strategy in strategies.values():
                         await strategy.stop()
                 if not rotating:
+                    retired.update(strategies)
                     strategies.clear()
                     paused.clear()
                     paused_since.clear()

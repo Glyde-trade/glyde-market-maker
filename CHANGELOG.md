@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.50]
+
+- A filled fast-market flatten no longer drops the stream. On 3 Dec at 09:04 and 09:06 UTC each
+  filled flatten was followed at once by `stream disconnected (StaleAccount)` and a full reconnect:
+  the fill cleared the account so it would be re-read, and the watchdog's next freshness check
+  called it stale first. The account is now re-read right after the fill; nothing is placed on it
+  until that read succeeds.
+- A reconnect during a fast-market pause keeps the pause and its flatten count. On 3 Dec at 08:39
+  UTC a reconnect mid-pause rebuilt the strategy, which quoted again with no "market calm" line and
+  could flatten a third time in the same move.
+
 ## [0.7.49]
 
 - One failed read no longer ends a live run with `transport_error: One API transport failed`

@@ -907,6 +907,27 @@ async def test_a_second_flatten_follows_30_s_into_the_pause_and_never_a_third():
     assert len(iocs(c)) == 2 and not s.blocked
 
 
+async def test_a_rebuilt_strategy_keeps_the_pause_and_its_flatten_count():
+    # 3 Dec 08:39: a reconnect rebuilt the strategy mid-pause and it quoted again at once.
+    c, s, lines, tick = flattening("2")
+    await tick(0, "100")
+    await tick(10, "100.3")
+    await tick(40)
+    assert len(iocs(c)) == 2
+    now = [40.0]
+    rebuilt = PureMarketMakingStrategy(replace(s.context, clock=lambda: now[0]), s.config)
+    rebuilt.inherit_pause(s)
+    for t in (41, 80, 199, 200):  # The window holds under 25 bp from 80 s: calm from there.
+        now[0] = float(t)
+        await rebuilt.on_book(book("100.4", timestamp=t + 1))
+        await rebuilt.on_tick(float(t))
+        if t == 199:
+            assert [name for name, _ in c.calls] == ["place", "cancel", "ioc", "ioc"]
+            assert rebuilt.unquoted == {"buy": "fast market pause", "sell": "fast market pause"}
+    assert "BTC: market calm for 120 s; quoting resumed" in lines
+    assert c.calls[-1][0] == "place"
+
+
 async def test_no_second_flatten_once_the_position_is_back_within_the_threshold():
     c, s, lines, tick = flattening("2")
     await tick(0, "100")
@@ -1081,6 +1102,8 @@ async def test_the_risk_layer_sends_a_reduce_only_ioc_flatten_within_max_positio
             "BTC: fast market flatten 1/2: sell 1 @ ≤99.21 IOC reduce-only; filled 1 @ 99.3"
         )
         assert not s.blocked and client.guard.halted is None
+        # The runner's watchdog checks this next; a stale account there reconnected the run.
+        client.guard.check_fresh("BTC")
     finally:
         await s.stop()
         await client.close()
