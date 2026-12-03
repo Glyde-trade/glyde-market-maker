@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.51]
+
+- The live-host quote watchdog no longer restarts a bot in a long fast-market pause. It looked for
+  the pause line only in the last 30 minutes of the journal; on 3 Dec from 09:40 to 10:15 UTC every
+  Hyperliquid minute moved over 25 bp, the line aged out and it restarted a correctly paused bot.
+  It now reads the bot's whole current run.
+
 ## [0.7.50]
 
 - A filled fast-market flatten no longer drops the stream. On 3 Dec at 09:04 and 09:06 UTC each
