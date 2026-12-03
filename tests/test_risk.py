@@ -757,3 +757,30 @@ def test_a_resting_order_that_later_fills_leaves_the_exposure_count():
     g.update_account(Account(positions={"BTC": D("0.05")}))
     assert not g.pending
     g.validate_order("BTC", "buy", D("0.05"), D("99"))
+
+
+def test_a_placement_refused_by_a_dropped_stream_retires_without_a_cancel_sweep():
+    # gmm#229, 2 Dec 21:58:08: a read rotation dropped the live stream while a refresh was
+    # placing. The undispatched placement ran the halt sweep, whose cancels the dropped stream
+    # could not confirm, and the run stopped on cancel_outcome_unknown. Nothing was sent: the
+    # drop is the runner's to handle, as it is for stale_account.
+    from glyde_mm.client import ReadRotation
+    from glyde_mm.live_state import ResnapshotFault
+
+    async def scenario():
+        g, _ = guard()
+
+        class RotatingClient(FakeClient):
+            async def account(self):
+                cause = ReadRotation("read credential rotation")
+                raise ResnapshotFault("disconnected", cause)
+
+        raw = RotatingClient()
+        client = RiskManagedClient(raw, g)
+        with pytest.raises(ResnapshotFault):
+            await client.place_orders([Order(client_order_id="refresh")])
+        assert raw.placed == [] and raw.cancelled == [] and raw.all_cancels == 0
+        assert g.halted is None and not g.execution_cancellations(None)
+        assert g.resume_after_disconnect()
+
+    asyncio.run(scenario())

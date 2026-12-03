@@ -4,6 +4,15 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.46]
+
+- A read-credential rotation that lands while the bot is placing quotes no longer stops the run
+  with `ReadRotation (cause: RiskViolation: cancel_outcome_unknown)` (gmm#229). The placement was
+  refused before anything was sent, but the bot treated that refusal like any other and ran its
+  cancel-everything halt. Those cancels could not be confirmed while the stream was rotating, so
+  the run latched and stopped. A placement refused because the stream dropped now leaves the drop
+  to the reconnect, which keeps or reconciles the quotes, as it already did for `stale_account`.
+
 ## [0.7.45]
 
 - New `quiet_before_hour_seconds` and `quiet_after_hour_seconds` strategy settings. Around each UTC
