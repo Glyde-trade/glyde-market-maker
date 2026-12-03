@@ -19,8 +19,10 @@ if [ "$health" != READY ]; then
   exit 0
 fi
 
-# A fast-market pause (glyde-mm 0.7.47) pulls every quote on purpose until the market calms.
-pause=$(journalctl -u "$unit" --since "-30min" --no-pager -o cat 2>/dev/null \
+# A fast-market pause (glyde-mm 0.7.47) pulls every quote on purpose until the market calms. It
+# can last over half an hour (3 Dec 09:40-10:15), so read this run's whole journal.
+run=$(systemctl show -p InvocationID --value "$unit")
+pause=$(journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat 2>/dev/null \
   | grep -E "fast market \(|market calm for" | tail -n 1 || true)
 if [[ "$pause" == *"fast market ("* ]]; then
   rm -f "$state"
