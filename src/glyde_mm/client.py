@@ -869,6 +869,16 @@ class OneApiClient:
                         raise ValueError
                 except ValueError:
                     raise OutcomeUnknown("invalid filled-order receipt economics") from None
+                responses.append(
+                    OrderResult(
+                        kind,
+                        oid,
+                        request.client_order_id,
+                        filled_quantity=size,
+                        average_price=price,
+                    )
+                )
+                continue
             responses.append(OrderResult(kind, oid, request.client_order_id))
         return responses
 

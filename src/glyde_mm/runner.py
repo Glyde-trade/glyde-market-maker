@@ -745,7 +745,9 @@ async def _run_session(
                         _price_tick(initial, precision[symbol]),
                         Decimal(1).scaleb(-precision[symbol]),
                         min_notional=minimum_notional[symbol],
+                        max_order_notional=config.risk.max_order_notional,
                         quote_center=references[symbol].center if symbol in references else None,
+                        quote_top=references[symbol].top if symbol in references else None,
                         report=quote_gap_report,
                     )
                     strategy = strategy_factory(
@@ -801,9 +803,11 @@ async def _run_session(
                             _price_tick(book, precision[symbol]),
                             Decimal(1).scaleb(-precision[symbol]),
                             min_notional=minimum_notional[symbol],
+                            max_order_notional=config.risk.max_order_notional,
                             quote_center=references[symbol].center
                             if symbol in references
                             else None,
+                            quote_top=references[symbol].top if symbol in references else None,
                             report=quote_gap_report,
                         )
                         strategies[symbol] = strategy_factory(

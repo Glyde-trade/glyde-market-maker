@@ -4,7 +4,7 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
-## [0.7.48]
+## [0.7.49]
 
 - One failed read no longer ends a live run with `transport_error: One API transport failed`
   (gmm#233). On 3 Dec at 08:10 UTC a tight-ladder run lost the connection on one of its periodic
@@ -13,9 +13,20 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
   from a fresh snapshot and order history, and resumes quoting. It still stops if the reconnect
   window passes. An order or cancel whose connection fails is still an unknown outcome to reconcile,
   never resent.
+
+## [0.7.48]
+
 - The live-host quote watchdog (`deploy/watchdog/`) now ships with the bot. It restarts a bot that
   is running but has had no resting quotes for 5 minutes, and it no longer counts a fast-market
   pause as a stall: on 3 Dec it restarted the team's bot four minutes into a pause.
+- New `fast_market_flatten_threshold` and `fast_market_flatten_bps` strategy settings, off by
+  default. A fast-market pause pulls the quotes but used to leave the position riding the move: on
+  3 Dec from 07:13 to 08:13 UTC a 0.0006 BTC long lost through an 86 bp fall. With a threshold set,
+  a pause that starts with the position further than that from its target sends one
+  immediate-or-cancel, reduce-only order to close the excess, priced at most the set basis points
+  past the best bid (to sell) or ask (to buy). If the position is still over the threshold 30 s
+  later it tries once more. Each try is logged with its price and fill. Each try stays within
+  `max_order_notional`; a larger excess is closed over the two tries.
 
 ## [0.7.47]
 

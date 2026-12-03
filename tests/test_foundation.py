@@ -386,8 +386,11 @@ async def test_well_formed_filled_receipt_control(client):
             }
         },
     }
-    assert (
-        api._order_results(result, [OrderRequest("BTC", "buy", D(1), D(100))])[0].status == "filled"
+    [filled] = api._order_results(result, [OrderRequest("BTC", "buy", D(1), D(100))])
+    assert (filled.status, filled.filled_quantity, filled.average_price) == (
+        "filled",
+        D("0.5"),
+        D("99"),
     )
 
 
