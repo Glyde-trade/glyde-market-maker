@@ -49,12 +49,12 @@ def test_exact_deviation_boundary_and_signed_fixed_skew():
 def test_a_deviation_stop_logs_both_mids_and_their_ages(caplog):
     # 3 Dec 09:39:37: the stop named no prices, so which venue lagged could not be told.
     ref = reference(clock=lambda: 4)
-    ref.update(book())
+    ref.update(book(timestamp=2500, received=3.5))
     with pytest.raises(RiskViolation, match="reference_deviation"):
         ref.center(book("101", timestamp=3500, received=3))
     assert caplog.messages == [
         "reference_deviation 100.0 bp > 50 bp: Glyde mid 101.00 (source 0.5 s old, held 1.0 s),"
-        " Hyperliquid mid 100.00 (source 2.0 s old, held 2.0 s)"
+        " Hyperliquid mid 100.00 (source 1.5 s old, held 0.5 s)"
     ]
 
 
@@ -71,6 +71,23 @@ def test_a_deviation_against_a_stale_reference_pauses_instead_of_stopping():
     now = 5  # Within the pause threshold both sides count as fresh: the hard stop stays.
     with pytest.raises(RiskViolation, match="reference_deviation") as stopped:
         ref.center(book("52687", timestamp=5000, received=5))
+    assert not isinstance(stopped.value, StaleMarket)
+
+
+def test_a_deviation_against_a_lagging_reference_pauses_instead_of_stopping():
+    # 4 Dec 23:08: BTC fell 7% in an hour; a book held 2.5 s (3.0 s at source) ended the run.
+    now = 10
+    ref = reference(limit="100", clock=lambda: now)
+    ref.stale_seconds = 30
+    ref.update(book("43596", timestamp=7000, received=7.5))
+    with pytest.raises(StaleMarket, match="stale_reference") as paused:
+        ref.center(book("43159.5", timestamp=9500, received=10))
+    assert paused.value.detail == "Hyperliquid reference 2.5 s stale and 100 bp from Glyde"
+    with pytest.raises(StaleMarket):
+        ref.check_recent(ExternalReference.deviation_lag_seconds)
+    now = 7.5  # The same gap against a book that just arrived is a real disagreement.
+    with pytest.raises(RiskViolation, match="reference_deviation") as stopped:
+        ref.center(book("43159.5", timestamp=7000, received=7.5))
     assert not isinstance(stopped.value, StaleMarket)
 
 
@@ -431,6 +448,7 @@ def _hyperliquid_run(
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     if pause_after is not None:
         monkeypatch.setattr(ExternalReference, "pause_after_seconds", pause_after)
+        monkeypatch.setattr(ExternalReference, "deviation_lag_seconds", pause_after / 3)
         monkeypatch.setattr(runner, "REFERENCE_OPEN_SECONDS", pause_after, raising=False)
         monkeypatch.setattr(
             runner, "REFERENCE_SILENCE_SECONDS", silence or pause_after, raising=False
