@@ -4,6 +4,16 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.60]
+
+- A Hyperliquid reference more than `max_reference_deviation_bps` from Glyde now pauses quoting,
+  instead of ending the run, when its book has been held over 1 s. On 4 Dec at 23:08 UTC, as BTC
+  fell 7% in an hour, a 100.1 bp gap against a book held 2.5 s (3.0 s old at the source) stopped
+  the bot. The bot resumes only on a book under 1 s old, so a reference that still disagrees
+  when fresh ends the run as before. Pausing was chosen over widening the limit with age because
+  it stops quoting off a lagging price instead of quoting further from it; the
+  `max_stale_pause_seconds` bound still applies.
+
 ## [0.7.59]
 
 - A fast-market flatten prices off a Hyperliquid book up to 15 s old (capped by

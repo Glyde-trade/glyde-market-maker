@@ -855,8 +855,9 @@ async def _run_session(
                         book = guard.check_fresh(symbol)
                         dependency = paused.get(symbol, symbol)
                         if pause_reasons.get(symbol) == "stale_reference":
-                            # Glyde back within the limit is no proof the reference is fresh.
-                            references[symbol].check_recent()
+                            # Glyde back within the limit is no proof the reference is fresh;
+                            # resume on a book fresh enough that a divergence would stop the run.
+                            references[symbol].check_recent(ExternalReference.deviation_lag_seconds)
                         # Confirmed retirement of a flat peer removes its valuation dependency.
                         if dependency != symbol and guard.has_market_exposure(dependency):
                             guard.check_fresh(dependency)

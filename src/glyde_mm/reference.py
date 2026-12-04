@@ -19,6 +19,9 @@ _LOG = logging.getLogger("glyde_mm")
 class ExternalReference:
     # Hyperliquid's book normally updates several times a second; one silent this long is stale.
     pause_after_seconds = 3.0
+    # A book held this long can trail a fast market past the deviation limit (4 Dec 23:08: 100 bp
+    # on a book held 2.5 s), so that divergence pauses; only a fresher reference stops the run.
+    deviation_lag_seconds = 1.0
     # A flatten reduces risk, so it may price off an older book (Hyperliquid sent BTC books only
     # every 6-12 s on 4 Dec 15:30) with its cap widened as the book ages.
     flatten_max_age_seconds = 15.0
@@ -85,9 +88,9 @@ class ExternalReference:
             raise RiskViolation("reference_invalid")
         deviation = abs(glyde_mid - mid) / mid * 10000
         if deviation > self.max_deviation_bps:
-            # A diverging reference that stopped arriving is a stale reference (4 Dec 13:30).
+            # A diverging reference that is lagging is a stale one (4 Dec 13:30, 23:08).
             # Local arrival decides it, so a skewed source clock cannot.
-            if held > min(self.pause_after_seconds, self.stale_seconds):
+            if held > min(self.deviation_lag_seconds, self.stale_seconds):
                 raise self._stale(held, f" and {deviation:.0f} bp from Glyde")
             # Both sides with their ages, so the log shows which venue lagged (3 Dec 09:39).
             _LOG.warning(
