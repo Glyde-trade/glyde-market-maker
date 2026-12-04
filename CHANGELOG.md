@@ -4,6 +4,13 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.58]
+
+- The Hyperliquid reference watchdog waits 20 s of silence before reconnecting, not 3 s. Right
+  after 0.7.57 went live on 4 Dec at 15:30 UTC, Hyperliquid was sending a BTC book only every
+  6-12 s, and the bot reconnected the stream every 3 s. The 3 s freshness rule for pausing,
+  flatten prices and resuming is unchanged; reconnect backoff still starts at 3 s.
+
 ## [0.7.57]
 
 - A stale Hyperliquid reference now pauses quoting instead of ending the run. On 4 Dec at
