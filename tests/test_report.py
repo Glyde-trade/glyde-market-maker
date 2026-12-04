@@ -104,3 +104,16 @@ def test_report_rejects_run_identity_mismatch_and_records_after_exit(tmp_path):
     path.write_text("\n".join(json.dumps(row) for row in [*rows, extra]) + "\n")
     with pytest.raises(ValueError, match="follow an exit"):
         summarize(directory)
+
+
+def test_report_names_the_side_a_stopped_run_left_unmanaged_never_its_size(tmp_path):
+    # gmm#242: a live stop holding a position records each held market's index and side.
+    with RunLog(tmp_path / "logs", mode="live", strategy="pure_market_making") as log:
+        with pytest.raises(ValueError, match="position"):
+            log.emit("run_ended", outcome="risk_stop", unmanaged_position=[{"size": "0.01"}])
+        log.emit(
+            "run_ended", outcome="risk_stop", unmanaged_position=[{"market": 0, "side": "long"}]
+        )
+    row = summarize(log.directory)["runs"][0]
+    assert row["unmanaged_position"] == [{"market": 0, "side": "long"}]
+    assert summarize(write_run(tmp_path / "old"))["runs"][0]["unmanaged_position"] == []

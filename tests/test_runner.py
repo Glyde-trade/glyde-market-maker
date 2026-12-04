@@ -12,8 +12,8 @@ from market_receipt import approved_market
 from glyde_mm.config import Config, RiskConfig, load_config
 from glyde_mm.models import Account, CancelResult, OrderResult
 from glyde_mm.paper import PaperExchange
-from glyde_mm.risk import RiskViolation
-from glyde_mm.runner import risk_state_path, run
+from glyde_mm.risk import RiskGuard, RiskLimits, RiskViolation
+from glyde_mm.runner import risk_state_path, run, unmanaged_positions
 
 
 class Source:
@@ -619,3 +619,20 @@ async def test_closing_the_terminal_stops_gracefully_like_ctrl_c(tmp_path, monke
     await cli.run_with_signals(config(), tmp_path)
     # With the terminal gone, output goes to /dev/null so cleanup can't fail on a write.
     assert sorted(redirected) == ([1, 2] if kind == "SIGHUP" else [])
+
+
+def test_a_stop_before_a_fill_is_re_read_says_the_position_may_have_moved():
+    # gmm#242: a fill clears the account until it is re-read; the stop names the last read
+    # position and says a fill since is not in it.
+    guard = RiskGuard(RiskLimits(max_position=D("0.1")))
+    guard.update_account(Account(D(1000), positions={"BTC": D("-0.00086")}))
+    guard.account_state = None  # As place_orders leaves it after a fill.
+    lines, held = unmanaged_positions(config("live"), guard, "risk_stop")
+    assert lines == [
+        "LIVE: STOPPED before re-reading the account after a fill; check its position",
+        "LIVE: STOPPED HOLDING -0.00086 BTC (short); this position is not managed — "
+        "flatten it yourself or restart the bot",
+    ]
+    assert held == [{"market": 0, "side": "short"}]
+    assert unmanaged_positions(config("live"), guard, "stopped") == ([], [])
+    assert unmanaged_positions(config("paper"), guard, "risk_stop") == ([], [])

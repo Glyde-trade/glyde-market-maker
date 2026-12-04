@@ -260,3 +260,67 @@ def test_a_placement_latch_the_venue_never_proves_closed_still_stops():
         assert g.halted == "order_outcome_unknown" and g.execution_cancellations(None)
 
     asyncio.run(scenario())
+
+
+class UnknownCancelAll(LostReceipts):
+    """Every cancel batch loses its receipt; the venue cancel-all then comes back
+    outcome-unknown too, while `resting` still shows on Glyde."""
+
+    def __init__(self, lost, resting=()):
+        super().__init__(lost)
+        self.orders = list(resting)
+
+    async def cancel_all(self, symbol=None):
+        self.all_cancels += 1
+        raise OutcomeUnknown("exchange outcome unknown; reconcile the original request")
+
+
+def test_a_latch_the_halt_sweep_resolves_survives_an_unknown_cancel_all_that_left_nothing():
+    # gmm#242 (3 Dec 08:44): the halt sweep logged "cancel_outcome_unknown resolved", then its
+    # venue cancel-all came back OutcomeUnknown with nothing of the bot's resting, and the run
+    # stopped on cancel_outcome_unknown (cause OutcomeUnknown).
+    async def scenario():
+        g, _ = guard()
+        proof, calls = history_proof(g, unavailable_first=1)
+        client = UnknownCancelAll(lost=3)  # The cancel, its single retry, the sweep's batch.
+        results = await managed(g, client, proof).cancel_orders([CancelRequest("BTC", "84")])
+        assert [r.status for r in results] == ["already_closed"]
+        assert g.halted is None and g.execution_cancellations(None) == ()
+        assert client.all_cancels == 1 and len(calls) == 2
+
+    asyncio.run(scenario())
+
+
+def test_an_unknown_cancel_all_that_left_a_quote_resting_still_stops_after_the_latch_resolved():
+    async def scenario():
+        g, _ = guard()
+        proof, _ = history_proof(g, unavailable_first=1)
+        client = UnknownCancelAll(lost=3, resting=[leftover()])
+        with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
+            await managed(g, client, proof).cancel_orders([CancelRequest("BTC", "84")])
+        assert g.halted == "cancel_outcome_unknown"
+
+    asyncio.run(scenario())
+
+
+def test_a_reconnect_sweep_whose_retry_leaves_a_quote_resting_still_stops():
+    # The reconnect sweep's retry resolves the first sweep's latch, but its own cancel-all
+    # outcome is unknown with a bot quote still resting: that is not proven closed.
+    class SecondBatchLost(UnknownCancelAll):
+        async def cancel_orders(self, orders):
+            self.cancelled.extend(orders)
+            if len(self.cancelled) > 1:
+                raise OutcomeUnknown("exchange outcome unknown; reconcile the original request")
+            return [SimpleNamespace(status="already_closed") for _ in orders]
+
+    async def scenario():
+        g, _ = guard()
+        g.set_open_orders([leftover()])
+        proof, calls = history_proof(g, unavailable_first=0)
+        stray = OpenOrder("79", "BTC", "sell", D("0.01"), D("110"), bot_client_order_id())
+        client = SecondBatchLost(lost=0, resting=[stray])
+        with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
+            await managed(g, client, proof).cancel_all("BTC")
+        assert g.halted == "cancel_outcome_unknown" and len(calls) == 1
+
+    asyncio.run(scenario())

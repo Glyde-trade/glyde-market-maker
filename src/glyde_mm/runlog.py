@@ -40,6 +40,9 @@ _FIELDS = {
         "close_code",
     },
 }
+# A live stop that left a quoted market's position open names it (gmm#242): the market's
+# config-order index and its side, never its size.
+_OPTIONAL = {"run_ended": {"unmanaged_position"}}
 _COUNTERS = {"progress", "reconnected", "read_rotated", "book_fresh", "owner_liveness"}
 # Markets are config-order indexes, like metrics labels; reasons are a fixed set.
 STALE_REASONS = frozenset({"stale_book", "stale_book_source", "stale_peer"})
@@ -55,6 +58,26 @@ _STRATEGIES = {
     "inventory_skewed",
     "plugin",
 }
+
+
+def fields_allowed(event: str, names: set[str]) -> bool:
+    required = _FIELDS[event]
+    return required <= names <= required | _OPTIONAL.get(event, set())
+
+
+def valid_unmanaged(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) <= 16
+        and all(
+            isinstance(row, dict)
+            and set(row) == {"market", "side"}
+            and type(row["market"]) is int
+            and 0 <= row["market"] < 16
+            and row["side"] in ("long", "short")
+            for row in value
+        )
+    )
 
 
 def _valid_fault(fields: dict[str, object]) -> bool:
@@ -129,7 +152,7 @@ class RunLog:
         self._file.flush()
 
     def emit(self, event: str, **fields: object) -> None:
-        if event not in _FIELDS or set(fields) != _FIELDS[event]:
+        if event not in _FIELDS or not fields_allowed(event, set(fields)):
             raise ValueError("unsupported diagnostic fields")
         if event in _COUNTERS and any(
             type(value) is not int or not 0 <= value <= 2**63 - 1 for value in fields.values()
@@ -137,6 +160,8 @@ class RunLog:
             raise ValueError("invalid diagnostic counts")
         if event == "run_ended" and fields["outcome"] not in _OUTCOMES:
             raise ValueError("invalid diagnostic outcome")
+        if "unmanaged_position" in fields and not valid_unmanaged(fields["unmanaged_position"]):
+            raise ValueError("invalid diagnostic position")
         if event == "book_stale" and (
             type(fields["market"]) is not int
             or not 0 <= fields["market"] < 16

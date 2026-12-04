@@ -4,6 +4,23 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.55]
+
+- A cancel sweep whose order-history proof resolves `cancel_outcome_unknown` no longer stops the
+  run when its follow-up venue cancel-all comes back outcome-unknown with none of the bot's
+  orders still resting (gmm#242). On 3 Dec at 08:44 UTC a tight-ladder run logged
+  `cancel_outcome_unknown resolved; order history shows every original closed`, then stopped on
+  `cancel_outcome_unknown (cause: OutcomeUnknown)`: the strategy's cancel had lost its receipt,
+  the halt sweep proved every original closed, and the sweep's cancel-all then failed the same
+  way with nothing left to cancel. A fresh open-orders read now answers that cancel-all. If a bot
+  order still rests, the run still stops, and the guard now stays halted instead of being
+  cleared by the earlier proof (a reconnect sweep could otherwise carry on past it).
+- A live run that stops (a risk stop, a transport error or any other failure) while holding a
+  position in a quoted market now ends with `LIVE: STOPPED HOLDING +0.00086 BTC (long); this
+  position is not managed — flatten it yourself or restart the bot`, from the last account read
+  (no new request). The run log's `run_ended` records each such market's index and side as
+  `unmanaged_position`, and `glyde-mm report` shows it; the size stays out of the log.
+
 ## [0.7.54]
 
 - Cleanup after a dropped stream no longer tries to cancel an order whose own placement receipt

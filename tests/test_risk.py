@@ -358,6 +358,11 @@ def test_expired_private_read_does_not_prevent_known_original_cancel():
                 self.all_cancels += 1
                 raise RuntimeError("private read credential expired before discovery")
 
+            async def open_orders(self):
+                if self.all_cancels:  # The same expired credential fails the proof read.
+                    raise RuntimeError("private read credential expired")
+                return await super().open_orders()
+
         raw = ExpiredClient()
         client = RiskManagedClient(raw, g)
         await client.place_orders([Order(client_order_id="known-original")])
