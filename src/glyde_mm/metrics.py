@@ -23,6 +23,7 @@ _REASONS = frozenset(
         "outcome_unknown",
         "stale_book",
         "stale_book_source",
+        "stale_reference",
         "stale_account",
         "invalid_book",
         "invalid_account",

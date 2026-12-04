@@ -356,7 +356,10 @@ Restore the feed or account access instead of treating larger timeouts as proof 
 A stale book pauses that market rather than ending the run: its quotes are cancelled, nothing new is
 placed, and a fresh book reconciles open orders before quoting resumes. `max_stale_pause_seconds`
 (default 300) bounds a pause; longer staleness ends the run with the `stale_book`/`stale_book_source`
-risk stop. A stale account is not paused; it stops the run.
+risk stop. A stale Hyperliquid reference pauses the same way and ends with `stale_reference`:
+one older than `reference_stale_seconds`, or one that arrived more than 3 s ago and diverges beyond
+`max_reference_deviation_bps`. Two fresh books that diverge still stop the run with
+`reference_deviation`. A stale account is not paused; it stops the run.
 
 ### What should I do after an unknown order or cancel outcome?
 

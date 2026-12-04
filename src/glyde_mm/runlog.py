@@ -45,7 +45,7 @@ _FIELDS = {
 _OPTIONAL = {"run_ended": {"unmanaged_position"}}
 _COUNTERS = {"progress", "reconnected", "read_rotated", "book_fresh", "owner_liveness"}
 # Markets are config-order indexes, like metrics labels; reasons are a fixed set.
-STALE_REASONS = frozenset({"stale_book", "stale_book_source", "stale_peer"})
+STALE_REASONS = frozenset({"stale_book", "stale_book_source", "stale_peer", "stale_reference"})
 _OUTCOMES = {"completed", "stopped", "cancelled", "risk_stop", "transport_error", "error"}
 _FAULT_KINDS = {"invalid", "gapped", "disconnected"}
 # Stream faults log identifiers and the bot's own short error constants, never free text.

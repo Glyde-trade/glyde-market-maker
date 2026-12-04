@@ -119,7 +119,7 @@ async def test_stale_hl_reference_stops_only_that_row(tmp_path):
     events = market_events()
     events = [row for row in events if row["source"] == "glyde" or row["received_at_ms"] == 1000]
     result = await compare_strategies(config(), tape(tmp_path, events))
-    assert result.rows[-1].status == "stopped: reference_stale"
+    assert result.rows[-1].status == "stopped: stale_reference"
     assert result.rows[-1].quote_uptime_pct < result.rows[0].quote_uptime_pct
     assert result.rows[0].status == "completed"
 
@@ -161,7 +161,7 @@ async def test_common_baseline_preserves_original_arrival_age(tmp_path):
     ]
     result = await compare_strategies(config(), tape(tmp_path, events))
     assert result.start_ms == 5000
-    assert result.rows[-1].status == "stopped: reference_stale"
+    assert result.rows[-1].status == "stopped: stale_reference"
     # No re-stamping of the Glyde baseline either (becomes stale at the next tick).
     assert result.rows[0].status == "stopped: stale_book"
 
