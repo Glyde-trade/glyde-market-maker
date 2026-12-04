@@ -131,6 +131,9 @@ RECONNECT_INITIAL_SECONDS = 1.0
 RECONNECT_MAX_SECONDS = 30.0
 # A reopened Hyperliquid socket may take the client's open_timeout before its first book.
 REFERENCE_OPEN_SECONDS = 10.0
+# A Hyperliquid book silent this long reopens its stream. Hyperliquid sent BTC books only every
+# 6-12 s on 4 Dec 15:30, so this sits above that and below the live 30 s reference limit.
+REFERENCE_SILENCE_SECONDS = 20.0
 # Quotes stay up through a planned read rotation at least this long before they are swept.
 ROTATION_KEEP_SECONDS = 30.0
 WATCHDOG_PING_SECONDS = 5.0
@@ -968,7 +971,8 @@ async def _run_session(
 
             async def receive_reference() -> None:
                 nonlocal reference_stream
-                silence = ExternalReference.pause_after_seconds
+                silence = REFERENCE_SILENCE_SECONDS
+                backoff = ExternalReference.pause_after_seconds
                 heard = dict.fromkeys(references, time.monotonic())
                 due = time.monotonic() + silence
                 misses = 0  # Consecutive reopened streams that delivered no new book.
@@ -990,7 +994,7 @@ async def _run_session(
                         symbol = min(heard, key=heard.__getitem__)
                         if reopened:
                             # Back off so a Hyperliquid-wide stall is not hammered into a 429.
-                            delay = min(silence * 2**misses, silence * 10)
+                            delay = min(backoff * 2**misses, backoff * 10)
                             misses += 1
                             cause = (
                                 "no Hyperliquid book after reconnecting"

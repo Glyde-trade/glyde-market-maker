@@ -406,6 +406,7 @@ def _hyperliquid_run(
     max_pause="300",
     pause_after=0.2,
     stale_seconds="30",
+    silence=None,
 ):
     import socket
 
@@ -418,6 +419,9 @@ def _hyperliquid_run(
     if pause_after is not None:
         monkeypatch.setattr(ExternalReference, "pause_after_seconds", pause_after)
         monkeypatch.setattr(runner, "REFERENCE_OPEN_SECONDS", pause_after, raising=False)
+        monkeypatch.setattr(
+            runner, "REFERENCE_SILENCE_SECONDS", silence or pause_after, raising=False
+        )
     strategy_config = {"order_amount": "0.01", "reference_source": "hyperliquid"}
     if stale_seconds is not None:
         strategy_config["reference_stale_seconds"] = stale_seconds
@@ -588,14 +592,13 @@ async def test_a_stale_reference_at_the_default_limit_pauses_instead_of_stopping
     opened = []
 
     async def ref_stream():
+        # One book, then silent past the default 3 s limit, then flowing again on the same socket.
         opened.append(len(opened))
-        if len(opened) > 1:
-            await release.wait()
-            while True:
-                yield wire_frame("100")
-                await asyncio.sleep(0.05)
         yield wire_frame("100")
-        await asyncio.Event().wait()
+        await release.wait()
+        while True:
+            yield wire_frame("100")
+            await asyncio.sleep(0.05)
 
     task = asyncio.create_task(
         _hyperliquid_run(
@@ -745,3 +748,34 @@ async def test_a_stale_reference_pause_reason_does_not_survive_a_session_drop(
     assert not any("quotes paused" in line for line in lines[reconnected:])
     stop.set()
     await asyncio.wait_for(task, 2)
+
+
+async def test_a_slow_but_live_reference_is_not_reconnected(tmp_path, monkeypatch):
+    # 4 Dec 15:30: Hyperliquid sent a BTC book only every 6-12 s and a 3 s watchdog reconnected
+    # every 3 s. Silence is judged on its own, longer threshold, not the 3 s freshness one.
+    lines, placed, stop, opened = [], [], asyncio.Event(), []
+
+    async def ref_stream():
+        opened.append(len(opened))
+        while True:
+            yield wire_frame("100")
+            await asyncio.sleep(0.2)  # Slower than the freshness threshold, well within silence.
+
+    task = asyncio.create_task(
+        _hyperliquid_run(
+            tmp_path,
+            monkeypatch,
+            ref_stream,
+            lambda: "100",
+            lines,
+            placed,
+            stop,
+            pause_after=0.05,
+            silence=1.0,
+        )
+    )
+    await asyncio.sleep(1.5)
+    stop.set()
+    await asyncio.wait_for(task, 2)
+    assert len(opened) == 1
+    assert not [line for line in lines if "reconnecting the reference stream" in line]
