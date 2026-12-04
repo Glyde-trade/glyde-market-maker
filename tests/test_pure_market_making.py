@@ -1077,6 +1077,7 @@ def hyperliquid_flattening(quote_top):
             await s.on_book(book(mid, timestamp=t + 1))
             await s.on_tick(float(t))
 
+    run.strategy, run.clock = s, clock
     return client, lines, run
 
 
@@ -1103,6 +1104,28 @@ async def test_a_flatten_that_cannot_be_priced_alerts():
         "BTC: fast market flatten ALERT: cannot price a sell of 2 (Hyperliquid reference"
         " 16.0 s stale); the position is not being reduced"
     )
+
+
+async def test_an_unpriced_flatten_retries_on_the_next_book_and_alerts_once():
+    # Hyperliquid books 6-12 s apart: a pause may start on an old book and get a fresh one later.
+    tops = [None, None, (D(98), D(102), 1.0)]
+
+    def quote_top(book):
+        top = tops.pop(0) if len(tops) > 1 else tops[0]
+        if top is None:
+            raise StaleMarket("BTC", "stale_reference", "Hyperliquid reference 16.0 s stale")
+        return top
+
+    client, lines, run = hyperliquid_flattening(quote_top)
+    await run()
+    assert iocs(client) == []
+    strategy, clock = run.strategy, run.clock
+    for t in (11, 12):
+        clock[0] = float(t)
+        await strategy.on_tick(float(t))
+    [order] = iocs(client)
+    assert (order.side, order.price) == ("sell", D("97.81"))
+    assert sum("ALERT" in line for line in lines) == 1
 
 
 async def test_flatten_on_pause_is_off_by_default():

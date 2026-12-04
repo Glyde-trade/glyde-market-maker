@@ -6,12 +6,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [0.7.59]
 
-- A fast-market flatten prices off a Hyperliquid book up to 15 s old, not 3 s. On 4 Dec
+- A fast-market flatten prices off a Hyperliquid book up to 15 s old (capped by
+  `reference_stale_seconds`), not 3 s. On 4 Dec
   Hyperliquid sent a BTC book only every 6-12 s, so the 0.7.57 bound would have skipped most
   flattens exactly when the reference was weakest. Past 3 s the flatten's price cap widens by
   1 bp per second of age, and the log line names the book's age and the cap used. Quoting and
   resuming keep the 3 s bound. A flatten that still cannot be priced now logs an `ALERT` line
-  saying the position is not being reduced.
+  once per pause saying the position is not being reduced, and retries on the next book instead
+  of giving up for the pause.
 
 ## [0.7.58]
 

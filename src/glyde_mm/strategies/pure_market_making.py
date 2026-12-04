@@ -409,6 +409,7 @@ class PureMarketMakingStrategy:
         self._paused_at = 0.0
         self._flattens = 0
         self._flatten_done = False
+        self._flatten_alerted = False  # This pause's unpriced flatten has been alerted once.
         self._lock = asyncio.Lock()
 
     def _quote_mid(self, book: Book) -> Decimal | None:
@@ -850,6 +851,7 @@ class PureMarketMakingStrategy:
             if not self._fast_market:
                 self._fast_market = True
                 self._paused_at, self._flattens, self._flatten_done = now, 0, False
+                self._flatten_alerted = False
                 window = self.config.fast_market_window_seconds
                 say(
                     f"{self.context.symbol}: fast market ({move:.0f} bp in {window:g} s);"
@@ -878,6 +880,7 @@ class PureMarketMakingStrategy:
         self._fast_market, self._calm_since = previous._fast_market, previous._calm_since
         self._paused_at, self._flattens = previous._paused_at, previous._flattens
         self._flatten_done = previous._flatten_done
+        self._flatten_alerted = previous._flatten_alerted
         if self._fast_market:
             self.unquoted, self._reported = dict(previous.unquoted), dict(previous._reported)
 
@@ -920,10 +923,14 @@ class PureMarketMakingStrategy:
             state = "flat" if position == ZERO else "opposite"
             skip = f"a reduce-only {side} cannot move a {state} position toward its target"
         elif top is None:
-            self._say_flatten(
-                f"ALERT: cannot price a {side} of {plain(quantity)} ({unpriced});"
-                " the position is not being reduced"
-            )
+            # Retried on the next tick: a fresher Hyperliquid book may arrive within the pause.
+            self._flatten_done = False
+            if not self._flatten_alerted:
+                self._flatten_alerted = True
+                self._say_flatten(
+                    f"ALERT: cannot price a {side} of {plain(quantity)} ({unpriced});"
+                    " the position is not being reduced"
+                )
             return
         else:
             limit = top[0] * (ONE - cap) if side == "sell" else top[1] * (ONE + cap)
