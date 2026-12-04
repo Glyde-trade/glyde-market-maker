@@ -153,9 +153,14 @@ async def test_halt_longer_than_the_stale_window_with_a_fill_on_resume_keeps_quo
     assert not any("reconnect window" in line for line in lines)
 
 
+def run_ended(directory):
+    path = next(directory.glob("logs/run-*/events.jsonl"))
+    return json.loads(path.read_text().splitlines()[-1])
+
+
 async def test_fill_on_resume_near_the_cap_sends_only_bids_that_fit_and_does_not_stop(tmp_path):
-    wire, selected = HaltingWire(), halting_config("0.015")
-    async with episode(wire, selected, tmp_path) as (task, _):
+    wire, selected, lines = HaltingWire(), halting_config("0.015"), []
+    async with episode(wire, selected, tmp_path, report=lines.append) as (task, _):
         await until(wire, lambda: len(wire.orders()) == 4)
         wire.halted = True
         wire.socket.queue.put_nowait(SAFETY)
@@ -179,11 +184,19 @@ async def test_fill_on_resume_near_the_cap_sends_only_bids_that_fit_and_does_not
     ]
     assert sum((D(row["s"]) for row in bids), D(0)) <= D("0.005")
     assert btc_position(wire) == D("0.01")
+    # gmm#242: the stop leaves the long unmanaged; the run says so last, and logs its side.
+    assert lines[-1] == (
+        "LIVE: STOPPED HOLDING +0.01 BTC (long); this position is not managed — "
+        "flatten it yourself or restart the bot"
+    )
+    ended = run_ended(tmp_path)
+    assert ended["outcome"] == "risk_stop"
+    assert ended["unmanaged_position"] == [{"market": 0, "side": "long"}]
 
 
 async def test_halt_past_the_halt_budget_latches_the_unconfirmed_cancels(tmp_path):
-    wire, selected = HaltingWire(), halting_config("1", max_engine_halt_seconds=D("1.5"))
-    async with episode(wire, selected, tmp_path) as (task, _):
+    wire, selected, lines = HaltingWire(), halting_config("1", max_engine_halt_seconds=D("1.5")), []
+    async with episode(wire, selected, tmp_path, report=lines.append) as (task, _):
         await until(wire, lambda: len(wire.orders()) == 4)
         originals = set(wire.orders())
         wire.halted = True
@@ -195,6 +208,9 @@ async def test_halt_past_the_halt_budget_latches_the_unconfirmed_cancels(tmp_pat
     state = json.loads(risk_state_path(selected, tmp_path).read_text())
     assert state["execution"]["reason"] == "cancel_outcome_unknown"
     assert {row["order_id"] for row in state["execution"]["originals"]} <= originals
+    # Flat at the stop: nothing to flatten, so no holding line.
+    assert not any("STOPPED" in line for line in lines)
+    assert run_ended(tmp_path)["unmanaged_position"] == []
 
 
 async def test_reconnects_during_a_halt_wait_past_the_stale_window(tmp_path):

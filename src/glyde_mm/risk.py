@@ -190,6 +190,8 @@ class RiskGuard:
         self.state_path = state_path
         self.books: dict[str, Book] = {}
         self.account_state: Account | None = None
+        # Kept when a fill clears account_state, so a stop can still name what is held.
+        self.last_account: Account | None = None
         self.pending: dict[str, OrderRequest] = {}
         self.open_orders: list[OpenOrder | OrderRequest] = []
         self.halted: str | None = None
@@ -455,7 +457,7 @@ class RiskGuard:
             not isinstance(v, Decimal) or not v.is_finite() for v in account.positions.values()
         ):
             raise RiskViolation("invalid_account")
-        self.account_state = account
+        self.account_state = self.last_account = account
         day = datetime.fromtimestamp(self.wall_clock(), UTC).date().isoformat()
         if self._day != day:
             self._day, self._equity_start = day, account.equity
@@ -735,6 +737,7 @@ class RiskManagedClient:
         requests = self._owned_requests(symbol)
         failure: Exception | None = None
         owned = False
+        latched_before = self.guard.halted in OUTCOME_LATCHES
         try:
             owned = self.guard.begin_execution("cancel_outcome_unknown", requests)
             await self.guard.flush_state()
@@ -781,7 +784,9 @@ class RiskManagedClient:
                 self.guard.finish_execution(owned)
                 self._retire_owned(symbol)
                 raise VenueSweepDeferred("venue sweep awaits a fresh snapshot") from error
-            failure = failure or error
+            # gmm#242: an unknown cancel-all is answered once a fresh read shows nothing rests.
+            if not await self._rests_nothing(symbol):
+                failure = failure or error
         if failure is None and self.guard.halted in OUTCOME_LATCHES:
             # A prior run's latch: re-check once, now the sweep has closed what it names.
             latched = self.guard.execution_cancellations(None)
@@ -789,10 +794,21 @@ class RiskManagedClient:
                 with suppress(Exception):
                     await self.order_proof(latched)
         if failure is not None:
+            if latched_before and self.guard.halted is None:
+                # This sweep's proof cleared the latch, but what failed after it is still unknown.
+                self.guard.halted = "cancel_outcome_unknown"
             raise RiskViolation("cancel_outcome_unknown") from failure
 
         self.guard.finish_execution(owned)
         self._retire_owned(symbol)
+
+    async def _rests_nothing(self, symbol: str | None) -> bool:
+        """A fresh venue read shows none of the bot's orders resting in symbol."""
+        try:
+            rows = await self.client.open_orders()
+        except Exception:
+            return False
+        return not any(symbol in (None, row.symbol) and self._owned(row) for row in rows)
 
     async def _resending_rate_limited(self, call: Callable[[], Awaitable[_T]]) -> _T:
         """A RateLimited refusal is definitive (nothing was sent): wait as told and resend."""

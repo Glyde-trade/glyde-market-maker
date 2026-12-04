@@ -330,6 +330,38 @@ async def _resolve_cancel_latch(
         delay = min(delay * 2, RECONNECT_MAX_SECONDS)
 
 
+# A live run that ends on any of these leaves its position to the operator (gmm#242).
+UNMANAGED_OUTCOMES = frozenset({"risk_stop", "transport_error", "error"})
+
+
+def unmanaged_positions(
+    config: Config, guard: RiskGuard | None, outcome: str
+) -> tuple[list[str], list[dict[str, object]]]:
+    """Each quoted market a stopped live run still holds, from the last account read only.
+
+    Returns the operator's lines and the run log's record (market index and side, no size).
+    """
+    if config.mode != "live" or guard is None or outcome not in UNMANAGED_OUTCOMES:
+        return [], []
+    account = guard.account_state if guard.account_state is not None else guard.last_account
+    if account is None:
+        return [], []
+    lines, held = [], []
+    if guard.account_state is None:
+        lines.append("LIVE: STOPPED before re-reading the account after a fill; check its position")
+    for market, symbol in enumerate(config.symbols):
+        position = account.positions.get(symbol, Decimal(0))
+        if position == 0:
+            continue
+        side = "long" if position > 0 else "short"
+        lines.append(
+            f"LIVE: STOPPED HOLDING {position.normalize():+f} {symbol} ({side}); this position "
+            "is not managed — flatten it yourself or restart the bot"
+        )
+        held.append({"market": market, "side": side})
+    return lines, held
+
+
 async def report_paper_status(
     paper: PaperExchange,
     config: Config,
@@ -380,6 +412,7 @@ async def run(
         outcome = "completed"
         failure: BaseException | None = None
         risk_reasons: list[str] = []
+        guards: list[RiskGuard] = []
         observer = SnapshotPublisher(journal.directory / "dashboard.json", config, journal.run_id)
         report(f"Dashboard state: {observer.path}")
         try:
@@ -397,6 +430,7 @@ async def run(
                     observer=observer,
                     allow_existing_exposure=allow_existing_exposure,
                     risk_reasons=risk_reasons,
+                    guards=guards,
                     metrics=metrics,
                     paper_result=paper_result,
                 )
@@ -420,10 +454,13 @@ async def run(
             observer.finish(outcome)
             if isinstance(failure, StreamFault):
                 journal.emit("stream_fault", **failure.fields())
-            journal.emit("run_ended", outcome=outcome)
+            lines, held = unmanaged_positions(config, guards[0] if guards else None, outcome)
+            journal.emit("run_ended", outcome=outcome, unmanaged_position=held)
             await notify_session(
                 config, journal.run_id, outcome, failure, report=report, risk_reasons=risk_reasons
             )
+            for line in lines:  # Last, so it is the final thing a stopped run prints.
+                report(line)
 
 
 async def _run_session(
@@ -439,6 +476,7 @@ async def _run_session(
     journal: RunLog,
     observer: SnapshotPublisher,
     risk_reasons: list[str],
+    guards: list[RiskGuard],
     metrics: Metrics,
     paper_result: PaperResult | None,
     allow_existing_exposure: bool = False,
@@ -514,6 +552,7 @@ async def _run_session(
         reference_check=check_reference if references else None,
         simulated=config.mode == "paper",
     )
+    guards.append(guard)
     stop = stop_event or asyncio.Event()
     async with client_factory(config) as source:
         live: LiveStateClient | None = None

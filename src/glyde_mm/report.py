@@ -11,7 +11,16 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from .runlog import _COUNTERS, _FIELDS, _OUTCOMES, _STRATEGIES, STALE_REASONS, _valid_fault
+from .runlog import (
+    _COUNTERS,
+    _FIELDS,
+    _OUTCOMES,
+    _STRATEGIES,
+    STALE_REASONS,
+    _valid_fault,
+    fields_allowed,
+    valid_unmanaged,
+)
 
 _RUN = re.compile(r"run-([0-9a-f]{32})")
 _SEGMENT = re.compile(r"events(?:\.([1-9][0-9]?))?\.jsonl")
@@ -32,9 +41,12 @@ def _validate(row: object, run_id: str) -> dict[str, Any]:
     event = row.get("event")
     if not isinstance(event, str) or event not in {*_FIELDS, "run_header"}:
         raise ValueError("Invalid diagnostic event.")
-    fields = _HEADER if event == "run_header" else _FIELDS[event]
-    if set(row) != _COMMON | fields:
+    names = set(row) - _COMMON
+    if not _COMMON <= set(row) or not (
+        names == _HEADER if event == "run_header" else fields_allowed(event, names)
+    ):
         raise ValueError("Unexpected diagnostic fields.")
+    fields = _HEADER if event == "run_header" else _FIELDS[event]
     if (
         type(row["schema"]) is not int
         or row["schema"] != 1
@@ -63,7 +75,10 @@ def _validate(row: object, run_id: str) -> dict[str, Any]:
     elif event in _COUNTERS:
         if any(type(row[key]) is not int or not 0 <= row[key] <= 2**63 - 1 for key in fields):
             raise ValueError("Invalid diagnostic counters.")
-    elif event == "run_ended" and row["outcome"] not in tuple(_OUTCOMES):
+    elif event == "run_ended" and (
+        row["outcome"] not in tuple(_OUTCOMES)
+        or not valid_unmanaged(row.get("unmanaged_position", []))
+    ):
         raise ValueError("Invalid diagnostic outcome.")
     elif event == "book_stale" and (
         type(row["market"]) is not int
@@ -138,6 +153,7 @@ def _read_run(path: Path, budget: list[int]) -> dict[str, Any]:
         "first_observed_at": rows[0]["time"],
         "last_observed_at": rows[-1]["time"],
         "outcome": rows[-1].get("outcome", "incomplete"),
+        "unmanaged_position": rows[-1].get("unmanaged_position", []),
         "history_truncated": rows[0]["sequence"] != 1,
         "segments": len(segments),
         "last_progress": {key: progress[key] for key in _FIELDS["progress"]} if progress else None,
