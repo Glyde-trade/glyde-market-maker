@@ -4,6 +4,18 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.56]
+
+- A planned read rotation whose reconnect fails no longer ends the run when the kept quotes'
+  venue sweep has to wait for a fresh snapshot (gmm#244). On 4 Dec at 04:31 UTC, during a Glyde
+  deploy, a rotation's reconnect timed out; stopping the kept ladder proved every quote closed,
+  but the follow-up venue sweep hit an incomplete live stream batch and the run ended with
+  `VenueSweepDeferred: venue sweep awaits a fresh snapshot`, leaving a short unmanaged. The
+  reconnect now carries on with backoff and the next connection repeats the sweep before
+  quoting; the existing reconnect window still ends a run that never recovers. A run that does
+  end on a transport error while holding a position prints the 0.7.55 `LIVE: STOPPED HOLDING`
+  line.
+
 ## [0.7.55]
 
 - A cancel sweep whose order-history proof resolves `cancel_outcome_unknown` no longer stops the

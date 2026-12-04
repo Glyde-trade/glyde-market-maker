@@ -1283,7 +1283,10 @@ async def _run_session(
                     if await give_up_after_window(attempt, error):
                         raise
                     for strategy in strategies.values():
-                        await strategy.stop()
+                        # gmm#244: quotes a rotation kept are proven closed; the next
+                        # connection's reconcile repeats the deferred sweep before quoting.
+                        with suppress(VenueSweepDeferred):
+                            await strategy.stop()
                     strategies.clear()
                     await resources.aclose()
                     if cleanup_allowed and not isinstance(error, VenueSweepDeferred):

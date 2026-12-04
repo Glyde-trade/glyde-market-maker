@@ -16,7 +16,7 @@ from test_multi_market_live import MarketSocket, MarketWire
 from test_stream_reconnect import until as run_until
 
 from glyde_mm import runner
-from glyde_mm.client import MAX_ACTION_ENTRIES, OneApiClient, ReadRotation
+from glyde_mm.client import MAX_ACTION_ENTRIES, OneApiClient, OneApiError, ReadRotation
 from glyde_mm.config import Config, MarketConfig, RiskConfig
 from glyde_mm.models import BOT_CLOID_PREFIX, bot_client_order_id, is_bot_order
 from glyde_mm.risk import RiskViolation
@@ -674,3 +674,44 @@ async def test_a_large_ladder_is_cancelled_in_batches_not_one_action_per_quote(
         finally:
             feeder.cancel()
     wire.assert_no_duplicate_cancels()
+
+
+class DeadSocket(MarketSocket):
+    async def __anext__(self):
+        raise StopAsyncIteration  # Glyde ends every reconnect before its first book.
+
+
+class UnrecoveredWire(FreshWire):
+    dead = False
+
+    def connect(self, url, **kwargs):
+        socket = super().connect(url, **kwargs)
+        return DeadSocket(self) if self.dead else socket
+
+
+async def test_a_transport_error_stop_names_the_short_it_leaves_unmanaged(tmp_path, monkeypatch):
+    # gmm#244: the run ended transport_error holding a short and never said it was unmanaged.
+    monkeypatch.setattr(runner, "RECONNECT_INITIAL_SECONDS", 0.05)
+    wire, lines = UnrecoveredWire(), []
+    selected = config()
+    selected = replace(selected, risk=replace(selected.risk, max_stale_pause_seconds=D("0.5")))
+    async with episode(wire, selected, tmp_path, report=lines.append) as (task, _):
+        await until(wire, lambda: len(wire.orders()) == 4)
+        wire.ledger.market_order("BTC", buy=True, size="0.01")  # Fills the bot's BTC ask.
+        wire.refresh("BTC", "ETH")
+        await run_until(task, lambda: any(line.startswith("LIVE BTC:") for line in lines[1:]))
+        wire.dead = True
+        await wire.socket.close()
+        with pytest.raises(OneApiError):
+            await asyncio.wait_for(task, 5)
+    ended = [
+        json.loads(row)
+        for path in tmp_path.rglob("events.jsonl")
+        for row in path.read_text().splitlines()
+    ][-1]
+    assert ended["outcome"] == "transport_error"
+    assert ended["unmanaged_position"] == [{"market": 0, "side": "short"}]
+    assert lines[-1] == (
+        "LIVE: STOPPED HOLDING -0.01 BTC (short); this position is not managed — "
+        "flatten it yourself or restart the bot"
+    )
