@@ -62,9 +62,9 @@ class RiskViolation(RuntimeError):
 
 
 class StaleMarket(RiskViolation):
-    def __init__(self, symbol: str, reason: str) -> None:
+    def __init__(self, symbol: str, reason: str, detail: str | None = None) -> None:
         super().__init__(reason)
-        self.symbol = symbol
+        self.symbol, self.detail = symbol, detail
 
 
 class VenueSweepDeferred(StreamDisconnected):

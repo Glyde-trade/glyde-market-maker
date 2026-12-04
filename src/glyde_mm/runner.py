@@ -129,6 +129,8 @@ class MissedCloseDetector:
 
 RECONNECT_INITIAL_SECONDS = 1.0
 RECONNECT_MAX_SECONDS = 30.0
+# A reopened Hyperliquid socket may take the client's open_timeout before its first book.
+REFERENCE_OPEN_SECONDS = 10.0
 # Quotes stay up through a planned read rotation at least this long before they are swept.
 ROTATION_KEEP_SECONDS = 30.0
 WATCHDOG_PING_SECONDS = 5.0
@@ -671,6 +673,8 @@ async def _run_session(
         retired: dict[str, Strategy] = {}
         stream: AsyncGenerator[JsonObject, None] | None = None
         reference_stream: AsyncGenerator[JsonObject, None] | None = None
+        reference_client: MarketClient | None = None
+        reference_subscriptions = [{"type": "l2Book", "coin": symbol} for symbol in references]
         resources = AsyncExitStack()
         tasks: list[asyncio.Task[None] | asyncio.Task[bool]] = []
         risk_stop = None
@@ -710,7 +714,7 @@ async def _run_session(
             rotating = False  # The current reconnect follows a planned read rotation.
 
             async def open_streams() -> dict[str, Book]:
-                nonlocal stream, reference_stream
+                nonlocal stream, reference_stream, reference_client
                 stream = live.stream() if live is not None else source.stream(subscriptions)
                 resources.push_async_callback(stream.aclose)
                 books: dict[str, Book] = {}
@@ -736,10 +740,8 @@ async def _run_session(
                     )
                     reference_client = reference_factory(public_config)
                     resources.push_async_callback(reference_client.close)
-                    reference_stream = reference_client.stream(
-                        [{"type": "l2Book", "coin": symbol} for symbol in references]
-                    )
-                    resources.push_async_callback(reference_stream.aclose)
+                    reference_stream = reference_client.stream(reference_subscriptions)
+                    resources.push_async_callback(close_reference_stream)
                     received: set[str] = set()
                     async with asyncio.timeout(10):
                         try:
@@ -754,6 +756,11 @@ async def _run_session(
                         except StopAsyncIteration:
                             raise RiskViolation("reference_disconnected") from None
                 return books
+
+            async def close_reference_stream() -> None:
+                # The silence watchdog may have replaced the stream opened here.
+                if reference_stream is not None:
+                    await reference_stream.aclose()
 
             def carry_pause(strategy: Strategy, previous: Strategy | None) -> None:
                 inherit = getattr(strategy, "inherit_pause", None)
@@ -812,6 +819,7 @@ async def _run_session(
             market_lock = asyncio.Lock()
             paused: dict[str, str] = {}
             paused_since: dict[str, float] = {}
+            pause_reasons: dict[str, str] = {}
             market_index = {symbol: index for index, symbol in enumerate(selected)}
             max_pause = float(config.risk.max_stale_pause_seconds)
 
@@ -822,9 +830,18 @@ async def _run_session(
                     reason = str(error) if error.symbol == symbol else "stale_peer"
                     journal.emit("book_stale", market=market_index[symbol], reason=reason)
                     metrics.count("stale_pauses")
+                    pause_reasons[symbol] = reason
                     if paper_result is not None:
                         paper_result.pause("stale")
-                    report(f"{config.mode.upper()} {symbol}: quoting paused (stale {error.symbol})")
+                    if reason == "stale_reference":
+                        report(
+                            f"{config.mode.upper()} {symbol}: {error.detail}; "
+                            "quotes paused, refreshing the reference"
+                        )
+                    else:
+                        report(
+                            f"{config.mode.upper()} {symbol}: quoting paused (stale {error.symbol})"
+                        )
                 elif time.monotonic() - paused_since[symbol] > max_pause:
                     raise error  # Stale past the pause bound: end the run as a risk stop.
                 paused[symbol] = error.symbol
@@ -834,6 +851,9 @@ async def _run_session(
                     try:
                         book = guard.check_fresh(symbol)
                         dependency = paused.get(symbol, symbol)
+                        if pause_reasons.get(symbol) == "stale_reference":
+                            # Glyde back within the limit is no proof the reference is fresh.
+                            references[symbol].check_recent()
                         # Confirmed retirement of a flat peer removes its valuation dependency.
                         if dependency != symbol and guard.has_market_exposure(dependency):
                             guard.check_fresh(dependency)
@@ -867,7 +887,12 @@ async def _run_session(
                         journal.emit("book_fresh", market=market_index[symbol], paused_ms=paused_ms)
                         if paper_result is not None and not paused:
                             paper_result.resume("stale")
-                        report(f"{config.mode.upper()} {symbol}: quoting resumed")
+                        refreshed = pause_reasons.pop(symbol, None) == "stale_reference"
+                        report(
+                            f"{config.mode.upper()} {symbol}: "
+                            + ("Hyperliquid reference fresh; " if refreshed else "")
+                            + "quoting resumed"
+                        )
 
             fill_index = 0
             book_messages = 0
@@ -942,16 +967,69 @@ async def _run_session(
                 raise StreamDisconnected("book stream disconnected")
 
             async def receive_reference() -> None:
-                assert reference_stream is not None
-                async for frame in reference_stream:
+                nonlocal reference_stream
+                silence = ExternalReference.pause_after_seconds
+                heard = dict.fromkeys(references, time.monotonic())
+                due = time.monotonic() + silence
+                misses = 0  # Consecutive reopened streams that delivered no new book.
+                reopened = False
+                while True:
+                    assert reference_stream is not None and reference_client is not None
+                    # No read deadline exists below this: a socket open but silent (4 Dec 13:30)
+                    # is only noticed here, so a book silent this long reopens the stream.
+                    deadline = asyncio.timeout(due - time.monotonic())
+                    try:
+                        async with deadline:
+                            frame = await anext(reference_stream)
+                    except StopAsyncIteration:
+                        raise RiskViolation("reference_disconnected") from None
+                    except Exception as error:
+                        expired = isinstance(error, TimeoutError) and deadline.expired()
+                        if not expired and not (reopened and reconnectable(error)):
+                            raise
+                        symbol = min(heard, key=heard.__getitem__)
+                        if reopened:
+                            # Back off so a Hyperliquid-wide stall is not hammered into a 429.
+                            delay = min(silence * 2**misses, silence * 10)
+                            misses += 1
+                            cause = (
+                                "no Hyperliquid book after reconnecting"
+                                if expired
+                                else f"Hyperliquid reference reconnect failed "
+                                f"({type(error).__name__})"
+                            )
+                            report(
+                                f"{config.mode.upper()} {symbol}: {cause}; retrying in {delay:g} s"
+                            )
+                            await reference_stream.aclose()
+                            await asyncio.sleep(delay)
+                        else:
+                            report(
+                                f"{config.mode.upper()} {symbol}: no Hyperliquid book for "
+                                f"{time.monotonic() - heard[symbol]:.1f} s; "
+                                "reconnecting the reference stream"
+                            )
+                            await reference_stream.aclose()
+                        reference_stream = reference_client.stream(reference_subscriptions)
+                        reopened = True
+                        due = time.monotonic() + REFERENCE_OPEN_SECONDS + silence
+                        continue
                     if frame.get("channel") == "l2Book":
                         book = book_from_wire(frame["data"])
                         if book.symbol not in references:
                             raise RiskViolation("reference_market_mismatch")
+                        previous = references[book.symbol].book
+                        before = previous.timestamp_ms if previous is not None else -1
                         references[book.symbol].update(book)
+                        # A resent snapshot (Hyperliquid frozen) is silence, not a fresh book.
+                        if book.timestamp_ms > before:
+                            if reopened:
+                                heard = dict.fromkeys(references, time.monotonic())
+                                reopened, misses = False, 0
+                            heard[book.symbol] = time.monotonic()
+                            due = min(heard.values()) + silence
                         with suppress(StaleMarket):
                             guard.check_fresh(book.symbol)
-                raise RiskViolation("reference_disconnected")
 
             async def drive() -> None:
                 refreshed = 0.0
@@ -1092,6 +1170,7 @@ async def _run_session(
                 strategies.clear()
                 paused.clear()
                 paused_since.clear()
+                pause_reasons.clear()
 
             async def adopt_kept_quotes(books: dict[str, Book]) -> bool:
                 """After a planned rotation, keep quoting with the same strategies and quotes.
@@ -1159,6 +1238,7 @@ async def _run_session(
                     strategies.clear()
                     paused.clear()
                     paused_since.clear()
+                    pause_reasons.clear()
                 if paper_result is not None:
                     paper_result.resume("stale")  # Reconnect restarts every market fresh.
                 await resources.aclose()
@@ -1343,6 +1423,7 @@ async def _run_session(
                 if paper_result is not None and str(error) in {
                     "stale_book",
                     "stale_book_source",
+                    "stale_reference",
                     "stale_inputs",
                     "stale_account",
                 }:

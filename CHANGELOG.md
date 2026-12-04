@@ -4,6 +4,24 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.57]
+
+- A stale Hyperliquid reference now pauses quoting instead of ending the run. On 4 Dec at
+  13:30 UTC Hyperliquid's BTC book went 7 s without an update while BTC moved about 1%; the 111 bp
+  gap to Glyde's fresh book ended the run with `reference_deviation`. Now a reference older than
+  `reference_stale_seconds`, or one that arrived more than 3 s ago and diverges beyond
+  `max_reference_deviation_bps`, pauses that market (`stale_reference`), logged as
+  `BTC: Hyperliquid reference 7.1 s stale and 111 bp from Glyde; quotes paused, refreshing the
+  reference`. Quoting resumes once a Hyperliquid book has arrived within 3 s and is within the
+  limit; a pause longer than `max_stale_pause_seconds` ends the run with `stale_reference`
+  (previously `reference_stale`, which `glyde-mm compare` now also reports). Two fresh books that
+  diverge still stop with `reference_deviation`. Flatten prices never come from a Hyperliquid
+  book older than 3 s.
+- The Hyperliquid stream had no read deadline, so a socket that stayed open but sent nothing went
+  unnoticed until a keepalive ping failed. A reference market with no book for 3 s now reconnects
+  that stream, with one log line; reconnects that bring no book, or fail to connect, are retried
+  after 3, 6, 12, 24 and then 30 s.
+
 ## [0.7.56]
 
 - A planned read rotation whose reconnect fails no longer ends the run when the kept quotes'

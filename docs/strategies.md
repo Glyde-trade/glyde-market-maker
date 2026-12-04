@@ -271,7 +271,7 @@ Each entry in `markets` has these keys:
 | `max_order_notional` | `10` | Positive per-order USDC bound, using a conservative price reference. |
 | `max_daily_loss` | `5` | Equity fall from the persisted UTC-day baseline; includes unrealized changes and transfers. |
 | `stale_book_seconds` | `5` | Positive source/arrival freshness limit, at most 3600 seconds at runtime. |
-| `max_stale_pause_seconds` | `300` | Positive bound on one stale-book pause. A stale market retires its quotes and resumes on a fresh book; staying stale longer ends the run as a `stale_book`/`stale_book_source` risk stop. |
+| `max_stale_pause_seconds` | `300` | Positive bound on one stale pause. A stale market (its Glyde book, or its Hyperliquid reference) retires its quotes and resumes on fresh data; staying stale longer ends the run as a `stale_book`/`stale_book_source`/`stale_reference` risk stop. |
 | `max_engine_halt_seconds` | `1800` | Positive bound on waiting while Glyde reports its engine halted or not ready. Halt time does not count against `max_stale_pause_seconds`; once health is READY the bot re-cancels, proves and reconciles its orders, then resumes quoting. |
 | `keep_quotes_on_disconnect_seconds` | `0` | Live only. Resting quotes stay up this long after a dropped or faulted stream instead of being cancelled at once; reconnecting within it reconciles them, otherwise they are cancelled. `0` cancels on every drop. At most 300. |
 | `account_age_seconds` | `10` | Positive account-observation age limit, at most 3600 seconds at runtime. |
@@ -321,8 +321,8 @@ Together with the five execution keys, this is every `PureMarketMakingConfig` ke
 | `hanging_orders_enabled` | false | Only false is supported; true refuses. |
 | `reference_source` | `glyde` | `glyde` midpoint or explicit public `hyperliquid` reference for Glyde execution. |
 | `reference_skew_bps` | `0` | Signed −1000..1000 basis-point adjustment, only with external reference. |
-| `max_reference_deviation_bps` | `50` | Positive maximum reference/Glyde divergence, at most 1000 bps. |
-| `reference_stale_seconds` | `3` | Positive external-reference age limit, at most 60 seconds. |
+| `max_reference_deviation_bps` | `50` | Positive maximum reference/Glyde divergence, at most 1000 bps. When both books are fresh, a larger divergence stops the run (`reference_deviation`). When the Hyperliquid book arrived more than 3 s ago (or more than `reference_stale_seconds`, if lower), it pauses that market instead (`stale_reference`). |
+| `reference_stale_seconds` | `3` | Positive external-reference age limit, at most 60 seconds. An older Hyperliquid book pauses that market (`stale_reference`) instead of stopping the run. Quoting resumes once a Hyperliquid book has arrived within the last 3 s and is within `max_reference_deviation_bps`; flatten prices never come from a book older than 3 s. A Hyperliquid stream with no book for 3 s is reconnected, with one log line; reconnects that bring no book back off from 3 s, doubling up to 30 s. |
 
 ### Avellaneda–Stoikov keys
 
