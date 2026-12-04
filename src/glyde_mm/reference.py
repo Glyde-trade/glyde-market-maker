@@ -19,6 +19,9 @@ _LOG = logging.getLogger("glyde_mm")
 class ExternalReference:
     # Hyperliquid's book normally updates several times a second; one silent this long is stale.
     pause_after_seconds = 3.0
+    # A flatten reduces risk, so it may price off an older book (Hyperliquid sent BTC books only
+    # every 6-12 s on 4 Dec 15:30) with its cap widened as the book ages.
+    flatten_max_age_seconds = 15.0
 
     def __init__(
         self,
@@ -104,19 +107,24 @@ class ExternalReference:
             self.symbol, "stale_reference", f"Hyperliquid reference {age:.1f} s stale{gap}"
         )
 
-    def check_recent(self) -> None:
-        """Refuse a reference that arrived longer ago than the pause threshold."""
+    def check_recent(self, max_age: float | None = None) -> float:
+        """Refuse a reference that arrived longer ago than max_age (the pause threshold)."""
         held = self.clock() - self.book.received_at if self.book is not None else math.inf
-        if not 0 <= held <= self.pause_after_seconds:
+        if not 0 <= held <= (self.pause_after_seconds if max_age is None else max_age):
             raise self._stale(held)
+        return held
 
     def _ages(self, book: Book) -> str:
         source = self.wall_clock() - book.timestamp_ms / 1000
         return f"source {source:.1f} s old, held {self.clock() - book.received_at:.1f} s"
 
-    def top(self, glyde_book: Book) -> tuple[Decimal, Decimal]:
-        """Hyperliquid's best bid and ask, unskewed, under the same checks as center."""
+    def top(self, glyde_book: Book, max_age: float | None = None) -> tuple[Decimal, Decimal, float]:
+        """Hyperliquid's best bid and ask, unskewed, and the book's age, under center's checks."""
         self.center(glyde_book)
-        self.check_recent()  # A flatten is never priced off a book 3-30 s old.
+        held = self.check_recent(max_age)
         assert self.book is not None
-        return self.book.bids[0].price, self.book.asks[0].price
+        return self.book.bids[0].price, self.book.asks[0].price, held
+
+    def flatten_top(self, glyde_book: Book) -> tuple[Decimal, Decimal, float]:
+        """top for a flatten: a book up to flatten_max_age_seconds old is accepted."""
+        return self.top(glyde_book, self.flatten_max_age_seconds)

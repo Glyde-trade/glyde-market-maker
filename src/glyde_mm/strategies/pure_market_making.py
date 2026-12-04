@@ -26,6 +26,7 @@ from glyde_mm.models import (
     TradingClient,
     bot_client_order_id,
 )
+from glyde_mm.reference import ExternalReference
 from glyde_mm.risk import RiskViolation
 
 ZERO = Decimal("0")
@@ -52,7 +53,7 @@ class StrategyContext:
     clock: Callable[[], float] = monotonic
     quote_center: Callable[[Book], Decimal] | None = None
     # The quote centre's best bid and ask when it is an external reference (Hyperliquid).
-    quote_top: Callable[[Book], tuple[Decimal, Decimal]] | None = None
+    quote_top: Callable[[Book], tuple[Decimal, Decimal, float]] | None = None
     # Told once, in plain words, why a side of the book has no quote (GLYDE-438).
     report: Callable[[str], object] | None = None
 
@@ -78,6 +79,8 @@ _WOULD_CROSS = re.compile(r"would (?:have immediately matched|cross)", re.IGNORE
 # An IOC that found nothing to match: Glyde's code and text, and the paper exchange's text.
 _IOC_UNFILLED = re.compile(r"could not immediately match|no executable liquidity", re.IGNORECASE)
 FLATTEN_RETRY_SECONDS = 30.0
+# The flatten cap widens this many bp for each second the reference book has aged.
+FLATTEN_BPS_PER_SECOND_OF_AGE = Decimal(1)
 FLATTENS_PER_PAUSE = 2
 
 
@@ -406,6 +409,7 @@ class PureMarketMakingStrategy:
         self._paused_at = 0.0
         self._flattens = 0
         self._flatten_done = False
+        self._flatten_alerted = False  # This pause's unpriced flatten has been alerted once.
         self._lock = asyncio.Lock()
 
     def _quote_mid(self, book: Book) -> Decimal | None:
@@ -847,6 +851,7 @@ class PureMarketMakingStrategy:
             if not self._fast_market:
                 self._fast_market = True
                 self._paused_at, self._flattens, self._flatten_done = now, 0, False
+                self._flatten_alerted = False
                 window = self.config.fast_market_window_seconds
                 say(
                     f"{self.context.symbol}: fast market ({move:.0f} bp in {window:g} s);"
@@ -875,6 +880,7 @@ class PureMarketMakingStrategy:
         self._fast_market, self._calm_since = previous._fast_market, previous._calm_since
         self._paused_at, self._flattens = previous._paused_at, previous._flattens
         self._flatten_done = previous._flatten_done
+        self._flatten_alerted = previous._flatten_alerted
         if self._fast_market:
             self.unquoted, self._reported = dict(previous.unquoted), dict(previous._reported)
 
@@ -906,15 +912,26 @@ class PureMarketMakingStrategy:
         self._flatten_done = True  # A skip ends this pause's flattening.
         side = "sell" if excess > ZERO else "buy"
         held = position if side == "sell" else -position
-        top = self._flatten_top(book)
-        cap = self.config.fast_market_flatten_bps / Decimal(10000)
+        top, unpriced = self._flatten_top(book)
         quantity = min(abs(excess), held)
         order = None
+        cap_bps = self.config.fast_market_flatten_bps
+        if top is not None and top[2] > ExternalReference.pause_after_seconds:
+            cap_bps += (FLATTEN_BPS_PER_SECOND_OF_AGE * Decimal(str(top[2]))).quantize(ONE)
+        cap = cap_bps / Decimal(10000)
         if held <= ZERO:
             state = "flat" if position == ZERO else "opposite"
             skip = f"a reduce-only {side} cannot move a {state} position toward its target"
         elif top is None:
-            skip = "the Hyperliquid reference is unavailable"
+            # Retried on the next tick: a fresher Hyperliquid book may arrive within the pause.
+            self._flatten_done = False
+            if not self._flatten_alerted:
+                self._flatten_alerted = True
+                self._say_flatten(
+                    f"ALERT: cannot price a {side} of {plain(quantity)} ({unpriced});"
+                    " the position is not being reduced"
+                )
+            return
         else:
             limit = top[0] * (ONE - cap) if side == "sell" else top[1] * (ONE + cap)
             if self.context.max_order_notional is not None:
@@ -947,10 +964,15 @@ class PureMarketMakingStrategy:
             outcome = f"refused: {result.error or 'no reason given'}"
         else:
             raise RuntimeError("order outcome unknown")  # An IOC never rests.
+        aged = (
+            f" (Hyperliquid book {top[2]:.1f} s old, cap {plain(cap_bps)} bp)"
+            if top is not None and top[2] > ExternalReference.pause_after_seconds
+            else ""
+        )
         mark = "≥" if side == "sell" else "≤"  # A sell's limit is its floor, a buy's its ceiling.
         self._say_flatten(
             f"{self._flattens}/{FLATTENS_PER_PAUSE}: {side} {plain(order.quantity)}"
-            f" @ {mark}{plain(order.price)} IOC reduce-only; {outcome}"
+            f" @ {mark}{plain(order.price)} IOC reduce-only{aged}; {outcome}"
         )
 
     def _say_flatten(self, text: str) -> None:
@@ -965,16 +987,16 @@ class PureMarketMakingStrategy:
             return None
         return account.equity * self.config.inventory_target_base_ratio / mid
 
-    def _flatten_top(self, book: Book) -> tuple[Decimal, Decimal] | None:
-        """The best bid and ask of the book the quote centre comes from."""
+    def _flatten_top(self, book: Book) -> tuple[tuple[Decimal, Decimal, float] | None, str]:
+        """The best bid, ask and age of the book the quote centre comes from, or why not."""
         if self.config.reference_source != "hyperliquid":
-            return book.bids[0].price, book.asks[0].price
+            return (book.bids[0].price, book.asks[0].price, 0.0), ""
         if self.context.quote_top is None:
-            return None
+            return None, "no Hyperliquid reference"
         try:
-            return self.context.quote_top(book)
-        except RiskViolation:
-            return None
+            return self.context.quote_top(book), ""
+        except RiskViolation as error:
+            return None, getattr(error, "detail", None) or str(error)
 
     def _in_hourly_quiet(self) -> bool:
         into_hour = wall_time() % 3600
