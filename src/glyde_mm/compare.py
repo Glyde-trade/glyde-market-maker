@@ -163,7 +163,7 @@ async def _simulate(
             Decimal(1).scaleb(-size),
             clock=lambda: now / 1000,
             quote_center=reference.center if reference else None,
-            quote_top=reference.top if reference else None,
+            quote_top=reference.flatten_top if reference else None,
         ),
         values,
     )

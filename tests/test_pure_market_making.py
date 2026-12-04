@@ -7,6 +7,7 @@ from decimal import Decimal as D
 import pytest
 
 from glyde_mm.models import Account, Book, CancelResult, Fill, Level, OrderResult
+from glyde_mm.risk import StaleMarket
 from glyde_mm.strategies import (
     PureMarketMakingConfig,
     PureMarketMakingStrategy,
@@ -1023,7 +1024,7 @@ async def test_the_hyperliquid_reference_top_prices_the_flatten():
         D("0.001"),
         clock=lambda: clock[0],
         quote_center=lambda b: b.mid,
-        quote_top=lambda b: (D(98), D(102)),
+        quote_top=lambda b: (D(98), D(102), 0.0),
         report=lines.append,
     )
     config = PureMarketMakingConfig(
@@ -1042,6 +1043,66 @@ async def test_the_hyperliquid_reference_top_prices_the_flatten():
         await s.on_tick(float(t))
     [order] = iocs(client)
     assert (order.side, order.price) == ("sell", D("97.81"))  # 98 x (1 - 20 bp), not Glyde's bid.
+
+
+def hyperliquid_flattening(quote_top):
+    clock = [0.0]
+    lines = []
+    client = Client()
+    client.current = replace(client.current, positions={"BTC": D(2)})
+    context = StrategyContext(
+        client,
+        "BTC",
+        D("0.01"),
+        D("0.001"),
+        clock=lambda: clock[0],
+        quote_center=lambda b: b.mid,
+        quote_top=quote_top,
+        report=lines.append,
+    )
+    config = PureMarketMakingConfig(
+        order_amount=D(1),
+        bid_spread=D("0.01"),
+        ask_spread=D("0.02"),
+        reference_source="hyperliquid",
+        fast_market_pause_bps=D(25),
+        fast_market_flatten_threshold=D("0.5"),
+        fast_market_flatten_bps=D(20),
+    )
+    s = PureMarketMakingStrategy(context, config)
+
+    async def run():
+        for t, mid in ((0, "100"), (10, "100.3")):
+            clock[0] = float(t)
+            await s.on_book(book(mid, timestamp=t + 1))
+            await s.on_tick(float(t))
+
+    return client, lines, run
+
+
+async def test_a_flatten_fires_on_a_10_s_old_reference_with_a_wider_cap():
+    # The cap widens 1 bp per second the Hyperliquid book has aged: 20 + 10 = 30 bp.
+    client, lines, run = hyperliquid_flattening(lambda b: (D(98), D(102), 10.0))
+    await run()
+    [order] = iocs(client)
+    assert (order.side, order.price) == ("sell", D("97.71"))  # 98 x (1 - 30 bp), rounded up.
+    assert lines[-1] == (
+        "BTC: fast market flatten 1/2: sell 2 @ ≥97.71 IOC reduce-only"
+        " (Hyperliquid book 10.0 s old, cap 30 bp); filled 2 @ 97.71"
+    )
+
+
+async def test_a_flatten_that_cannot_be_priced_alerts():
+    def stale(book):
+        raise StaleMarket("BTC", "stale_reference", "Hyperliquid reference 16.0 s stale")
+
+    client, lines, run = hyperliquid_flattening(stale)
+    await run()
+    assert iocs(client) == []
+    assert lines[-1] == (
+        "BTC: fast market flatten ALERT: cannot price a sell of 2 (Hyperliquid reference"
+        " 16.0 s stale); the position is not being reduced"
+    )
 
 
 async def test_flatten_on_pause_is_off_by_default():

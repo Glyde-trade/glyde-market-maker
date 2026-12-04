@@ -90,7 +90,7 @@ def test_top_is_hyperliquids_unskewed_best_bid_and_ask_under_the_same_checks():
     now = 2
     ref = reference(skew="5", clock=lambda: now)
     ref.update(book())
-    assert ref.top(book("100.4")) == (D("99.99"), D("100.01"))
+    assert ref.top(book("100.4")) == (D("99.99"), D("100.01"), 0.0)
     with pytest.raises(RiskViolation, match="reference_deviation"):
         ref.top(book("101"))
     now = 6
@@ -110,6 +110,19 @@ def test_top_refuses_a_reference_older_than_the_pause_threshold_within_its_limit
     with pytest.raises(StaleMarket, match="stale_reference") as stale:
         ref.top(book())
     assert stale.value.detail == "Hyperliquid reference 3.5 s stale"
+
+
+def test_a_flatten_prices_off_a_10_s_old_reference_and_says_how_old():
+    # 4 Dec 15:30: Hyperliquid sent a BTC book only every 6-12 s, so a 3 s bound skipped flattens.
+    now = 2
+    ref = reference(clock=lambda: now)
+    ref.stale_seconds = 30
+    ref.update(book())
+    now = 12
+    assert ref.flatten_top(book()) == (D("99.99"), D("100.01"), 10.0)
+    now = 2 + ExternalReference.flatten_max_age_seconds + 0.5
+    with pytest.raises(StaleMarket, match="stale_reference"):
+        ref.flatten_top(book())
 
 
 def test_clock_skew_alone_does_not_turn_a_live_divergence_into_a_pause():
