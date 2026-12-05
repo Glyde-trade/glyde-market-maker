@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.61]
+
+- New `glyde-mm flatten <config>`: with the bot stopped, it cancels the bot's tagged orders and
+  closes each configured symbol's position with reduce-only IOCs tagged as the bot's, then
+  exits 0 only if every position is zero. It is priced like the fast-market pause flatten
+  (Hyperliquid's best bid or ask moved by `fast_market_flatten_bps`) and capped by
+  `max_order_notional`. It re-reads the position before each of up to 4 attempts, and an exact
+  close is exempt from Glyde's minimum order value. It refuses to run while the bot holds its
+  session, and sends nothing when Hyperliquid's mid is more than `max_reference_deviation_bps`
+  from Glyde's. Untagged orders are never touched.
+
 ## [0.7.60]
 
 - A Hyperliquid reference more than `max_reference_deviation_bps` from Glyde now pauses quoting,
