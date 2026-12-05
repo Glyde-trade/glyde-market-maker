@@ -1,3 +1,3 @@
 """Glyde's paper-first market-maker toolkit."""
 
-__version__ = "0.7.60"
+__version__ = "0.7.61"

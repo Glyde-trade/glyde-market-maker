@@ -149,6 +149,10 @@ def main(argv: list[str] | None = None) -> int:
         ("preflight", "read-only checks before a live run; a PASS lasts 5 minutes"),
         ("stop", "stop a running bot and cancel only its own orders for the symbol"),
         (
+            "flatten",
+            "with the bot stopped, cancel its orders and close the position with reduce-only IOCs",
+        ),
+        (
             "live-wizard",
             "a bounded first live session: diagnostics, the same preset on paper, then live",
         ),
@@ -317,6 +321,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print("No positions closed. Your own orders and other symbols are unchanged.")
             return 0
+        if args.command == "flatten":
+            from .flatten import flatten_positions
+
+            remaining = asyncio.run(flatten_positions(selected, config_path.parent / ".glyde-mm"))
+            held = {symbol: size for symbol, size in remaining.items() if size}
+            for symbol, size in remaining.items():
+                print(f"FLATTEN {symbol}: position {size.normalize():f}")
+            if held:
+                print("Position NOT closed; check the venue before restarting.", file=sys.stderr)
+                return 1
+            return 0
         if args.command == "paper":
             from dataclasses import replace
 
@@ -375,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     except KeyboardInterrupt:
-        return 1 if args.command in {"stop", "live-wizard"} else 0
+        return 1 if args.command in {"stop", "flatten", "live-wizard"} else 0
     except (OneApiError, RiskViolation) as error:
         # Both types carry sanitized, credential-free messages by contract.
         cause = error.__cause__
