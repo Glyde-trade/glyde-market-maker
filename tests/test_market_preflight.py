@@ -99,7 +99,13 @@ async def test_public_pass_records_exact_hash_without_private_or_signing(tmp_pat
 @pytest.mark.parametrize(
     "changes,fix",
     [
-        ({"strategy_config": {"order_amount": "0.0001"}}, "minimumNotionalUsd"),
+        (
+            {
+                "strategy_config": {"order_amount": "0.0001"},
+                "risk": RiskConfig(max_position=D(1), max_order_notional=D(10)),
+            },
+            "max_order_notional 10 is below minimumNotionalUsd",
+        ),
         ({"strategy_config": {"order_amount": "0.001001"}}, "order_amount must be a multiple"),
         (
             {"risk": RiskConfig(max_position=D(1), max_order_notional=D(5))},
@@ -376,7 +382,9 @@ async def test_malformed_native_rules_refuse_without_receipt(tmp_path, changes):
     assert not list(tmp_path.glob("preflight-*.json"))
 
 
-async def test_bid_floor_cannot_be_satisfied_by_the_higher_ask_or_skew_budget(tmp_path):
+async def test_a_level_under_the_minimum_at_the_current_book_is_sized_up_not_refused(tmp_path):
+    # 7 Dec 07:44: a fixed order_amount fell under Glyde's minimum as BTC dipped. Quotes lift to
+    # the minimum plus 1%, judged at the lower bid, so preflight passes and says so.
     config = replace(
         selected(),
         strategy_config={
@@ -385,10 +393,10 @@ async def test_bid_floor_cannot_be_satisfied_by_the_higher_ask_or_skew_budget(tm
         },
     )
     public, lines = Public(), []
-    assert await check(config, tmp_path, client_factory=public.factory, report=lines.append) == 1
-    assert any("bid notional 9.99 is below minimumNotionalUsd 10" in line for line in lines)
-    assert not any("ask notional" in line for line in lines)
-    assert not list(tmp_path.glob("preflight-*.json"))
+    assert await check(config, tmp_path, client_factory=public.factory, report=lines.append) == 0
+    # 10 x 1.01 / 99.9 rounds up to 0.10112 on the 0.00002 step.
+    assert "level 1 sized up to 0.10112 to meet minimumNotionalUsd 10" in lines[0]
+    require_preflight(config, tmp_path)
 
 
 @pytest.mark.parametrize("amount,expected", [("0.20001", 1), ("0.20002", 0)])

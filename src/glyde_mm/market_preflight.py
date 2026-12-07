@@ -21,7 +21,7 @@ from .risk import RiskLimits
 from .strategies.factory import validate_strategy_config
 from .strategies.grid import GridConfig
 from .strategies.plugin import PluginDefinition
-from .strategies.pure_market_making import PureMarketMakingConfig
+from .strategies.pure_market_making import MINIMUM_MARGIN, PureMarketMakingConfig
 from .transport import ClientFactory, JsonObject
 
 RECEIPT_SECONDS = 300
@@ -161,6 +161,9 @@ def _market_fixes(config: Config, market: JsonObject, book: Book) -> tuple[list[
         + (0 if isinstance(policy, GridConfig) else policy.order_level_amount) * i
         for i in range(len(quantities))
     ]
+    sized = []
+    cap = config.risk.max_order_notional
+    lifts = isinstance(policy, PureMarketMakingConfig)
     for i, (quantity, bid, ask) in enumerate(zip(nominal_quantities, bids, asks, strict=True), 1):
         if quantity % step != 0:
             fixes.append(f"{symbol}: level {i} quantity must be a multiple of {step:f} base.")
@@ -171,19 +174,33 @@ def _market_fixes(config: Config, market: JsonObject, book: Book) -> tuple[list[
                     f"{symbol}: level {i} {side} price violates native priceTick/decimal/"
                     "significant-figure rules; adjust quote settings."
                 )
-            if quantity * rounded < rules.minimum_notional:
+            if quantity * rounded < rules.minimum_notional and not lifts:
                 fixes.append(
                     f"{symbol}: level {i} {side} notional {quantity * rounded:f} is below "
                     f"minimumNotionalUsd {rules.minimum_notional:f}; increase order_amount "
                     "within your risk caps."
                 )
+        lowest = (bid / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+        if lifts and lowest > 0 and quantity * lowest < rules.minimum_notional:
+            # Quotes lift to the minimum plus a margin at the live book, judged at the lower bid.
+            floor = rules.minimum_notional * (1 + MINIMUM_MARGIN)
+            lifted = (floor / lowest / step).to_integral_value(rounding=ROUND_CEILING) * step
+            top = max(book.asks[0].price, (ask / tick).to_integral_value(ROUND_CEILING) * tick)
+            if lifted * top > cap:
+                fixes.append(
+                    f"{symbol}: max_order_notional {cap:f} is below minimumNotionalUsd "
+                    f"{rules.minimum_notional:f} at the current book; raise it within your risk "
+                    "limits."
+                )
+            sized.append(
+                f"level {i} sized up to {lifted:f} to meet minimumNotionalUsd "
+                f"{rules.minimum_notional:f}"
+            )
     base = policy.order_amount
     if base % step != 0:
         fixes.append(f"{symbol}: order_amount must be a multiple of {step:f} base.")
     total = Decimal(0)
     notional = Decimal(0)
-    sized = []
-    cap = config.risk.max_order_notional
     for i, (quantity, price, bid) in enumerate(zip(quantities, prices, bids, strict=True), 1):
         reference = max(
             book.asks[0].price, (price / tick).to_integral_value(rounding=ROUND_CEILING) * tick

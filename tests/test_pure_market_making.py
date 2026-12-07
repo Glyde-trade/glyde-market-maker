@@ -133,6 +133,21 @@ def test_quote_size_shrinks_to_fit_the_order_size_cap_and_never_below_the_minimu
     assert set(s.unquoted.values()) == {"max_order_notional is below Glyde's minimum order value"}
 
 
+def test_an_order_amount_short_of_the_minimum_at_the_current_price_is_sized_up_to_it():
+    # 7 Dec 07:44: at a 40 bp spread, 0.00021 BTC fell under Glyde's $10 minimum whenever BTC
+    # dipped below ~47.8k and the bid went unquoted. Each side lifts to the minimum plus 1%.
+    client, s = setup(inventory_skew_enabled=False)
+    s.context = replace(s.context, min_notional=D(150), max_order_notional=D(1000))
+    quotes = s.quotes(book(), client.current)
+    # 150 x 1.01 = 151.5: at the bid 99 that is 1.531; at the ask 102 it is 1.486.
+    assert [(o.side, o.quantity) for o in quotes] == [("buy", D("1.531")), ("sell", D("1.486"))]
+    assert all(o.quantity * o.price >= D("151.5") for o in quotes)
+    # The order size cap still wins: a minimum it cannot fund leaves the side unquoted.
+    s.context = replace(s.context, max_order_notional=D(140))
+    assert s.quotes(book(), client.current) == ()
+    assert set(s.unquoted.values()) == {"max_order_notional is below Glyde's minimum order value"}
+
+
 def test_inventory_price_skew_moves_quotes_away_from_the_side_growing_the_position():
     # A short at half its skew range lifts both quotes by half the skew: the ask moves away from
     # rallies and the bid toward the market, so inventory heads back to target (1 Dec 2026).
@@ -158,8 +173,9 @@ def test_side_bands_minimum_spread_and_small_order_refusal():
     assert [q.side for q in high.quotes(book(), c.current)] == ["sell"]
     c, low = setup(price_floor=D(100), minimum_spread=D("0.03"))
     assert [(q.side, q.price) for q in low.quotes(book(), c.current)] == [("buy", D(97))]
-    tiny = PureMarketMakingStrategy(replace(high.context, min_notional=D(1000)), high.config)
-    assert tiny.quotes(book(), c.current) == ()
+    # A minimum the order size cap cannot fund is refused; anything less is lifted to.
+    unfunded = replace(high.context, min_notional=D(1000), max_order_notional=D(500))
+    assert PureMarketMakingStrategy(unfunded, high.config).quotes(book(), c.current) == ()
     assert high.quotes(replace(book(), asks=()), c.current) == ()
 
 
@@ -645,11 +661,12 @@ async def test_a_side_left_unquoted_is_reported_once_with_its_reason():
 
 def test_a_side_under_the_minimum_says_so():
     s, account, _ = hl_strategy("59880")
-    tiny = PureMarketMakingStrategy(replace(s.context, min_notional=D("1000")), s.config)
+    context = replace(s.context, min_notional=D("1000"), max_order_notional=D(500))
+    tiny = PureMarketMakingStrategy(context, s.config)
     assert tiny.quotes(glyde_book("59879", "59881"), account) == ()
     assert tiny.unquoted == {
-        "buy": "below Glyde's minimum order value",
-        "sell": "below Glyde's minimum order value",
+        "buy": "max_order_notional is below Glyde's minimum order value",
+        "sell": "max_order_notional is below Glyde's minimum order value",
     }
 
 

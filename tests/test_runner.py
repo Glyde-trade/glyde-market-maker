@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from contextlib import suppress
 from dataclasses import replace
 from decimal import Decimal as D
 
@@ -520,8 +521,8 @@ async def test_strategies_get_glyde_minimum_notional(tmp_path, monkeypatch):
         }
 
     source.meta = meta
-    # Its $1 quotes are under the minimum, so nothing places to end the run.
-    with pytest.raises(TimeoutError):
+    # Its $1 quotes now lift to the minimum (7 Dec) and may end the run; either way is fine here.
+    with suppress(TimeoutError):
         await asyncio.wait_for(task, 1)
     assert contexts and {context.min_notional for context in contexts} == {D("10")}
 

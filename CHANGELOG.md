@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.64]
+
+- Pure market making lifts each quote to Glyde's minimum order value plus 1% whenever its size
+  falls short at the current price. Before, it lifted only when `order_amount` itself already met
+  the minimum. This mirrors 0.7.63's `max_order_notional` cap, which still applies on top. A side
+  whose minimum the cap cannot fund goes unquoted and says so. Preflight reports `level N sized up
+  to Q to meet minimumNotionalUsd` instead of refusing. On 7 Dec at 07:44 UTC, at a 40 bp spread,
+  0.00021 BTC fell under the $10 minimum whenever BTC dipped below about 47.8k, and the bid went
+  unquoted. A fixed `order_amount` no longer needs retuning as the price moves. Grid sizing is
+  unchanged.
+
 ## [0.7.63]
 
 - Pure market making shrinks each quote to fit `max_order_notional` at the live book, priced as
