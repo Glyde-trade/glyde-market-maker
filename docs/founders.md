@@ -24,7 +24,9 @@ Sizes are at BTC ≈ $59k and include both sides. Glyde allows each account 30 o
 20 cancels per minute, so each preset keeps 12–24 orders that live for minutes, not seconds; the
 book fills up because each founder adds their own account's budget. Glyde needs margin for resting orders, so keep a
 few hundred dollars more than the resting size in the account. Losses are expected to be small;
-each preset has a $15 daily-loss stop and a position cap.
+each preset has a $15 daily-loss stop and a position cap. The bot also caps each position at
+three times your account equity (`max_leverage`), so a small account holds less than the preset's
+cap, and preflight warns when the daily-loss stop is over half your equity.
 
 ## 1. Try it in paper mode (no account needed)
 

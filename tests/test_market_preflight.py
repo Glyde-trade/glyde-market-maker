@@ -156,6 +156,28 @@ async def test_a_quote_over_the_order_size_cap_is_sized_down_not_refused(
     require_preflight(config, tmp_path)
 
 
+async def test_a_small_account_caps_max_position_by_leverage_and_warns_on_the_loss_stop(
+    tmp_path,
+):
+    # gmm#261: max_position 0.02 BTC on a small account was ~10x equity, and a 15 USDC daily
+    # loss stop on it ended in a liquidation for ~4x that. Equity 10 at mid 100 and 3x caps 1
+    # BTC to 0.3; a 6 USDC loss stop is over half the equity, so preflight warns loudly.
+    config = replace(
+        selected(),
+        risk=RiskConfig(max_position=D(1), max_order_notional=D(25), max_daily_loss=D(6)),
+    )
+    public, lines = Public(), []
+    public.equity = "10"
+    assert await check(config, tmp_path, client_factory=public.factory, report=lines.append) == 0
+    assert "max_position capped to 0.3 by max_leverage 3 at equity 10" in lines[-1]
+    [warning] = [line for line in lines if line.startswith("WARNING:")]
+    assert "max_daily_loss 6 is over half the account equity 10" in warning
+    public.equity = "250"
+    lines.clear()
+    assert await check(config, tmp_path, client_factory=public.factory, report=lines.append) == 0
+    assert len(lines) == 1 and "capped" not in lines[0]
+
+
 @pytest.mark.parametrize(
     "market,fix",
     [

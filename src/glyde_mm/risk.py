@@ -92,6 +92,8 @@ class RiskLimits:
     account_age_seconds: float = 10.0
     max_orders_per_minute: int = 60
     max_total_notional: Decimal | None = None
+    # gmm#261: the position never exceeds this many times account equity at the mid.
+    max_leverage: Decimal = Decimal("3")
 
     def __post_init__(self) -> None:
         if (
@@ -105,6 +107,8 @@ class RiskLimits:
                 raise ValueError(f"{name} must be a positive finite Decimal")
         if self.max_total_notional is not None and not _positive(self.max_total_notional):
             raise ValueError("max_total_notional must be positive")
+        if not _positive(self.max_leverage) or self.max_leverage > 100:
+            raise ValueError("max_leverage must be above 0 and at most 100")
         for value in (self.stale_book_seconds, self.account_age_seconds):
             if not isinstance(value, (int, float)) or not 0 < value <= 3600:
                 raise ValueError("freshness limits must be positive and at most 3600 seconds")
@@ -119,6 +123,7 @@ class RiskLimits:
             max_orders_per_minute=config.max_orders_per_minute,
             stale_book_seconds=float(config.stale_book_seconds),
             account_age_seconds=float(config.account_age_seconds),
+            max_leverage=config.max_leverage,
         )
 
 
@@ -566,6 +571,17 @@ class RiskGuard:
         half = self.limits.max_daily_loss / 2
         return min(Decimal(1), max(Decimal(0), (self.limits.max_daily_loss - loss) / half))
 
+    def position_cap(self, symbol: str) -> Decimal:
+        """The absolute max_position, cut to max_leverage x equity at the mid (gmm#261), then
+        scaled by today's loss headroom."""
+        cap = self.position_limits.get(symbol, self.limits.max_position)
+        book = self.books.get(symbol)
+        if self.account_state is not None and book is not None and book.bids and book.asks:
+            mid = (book.bids[0].price + book.asks[0].price) / 2
+            if _positive(mid):
+                cap = min(cap, self.limits.max_leverage * self.account_state.equity / mid)
+        return cap * self.loss_headroom()
+
     def validate_order(self, symbol: str, side: str, quantity: Decimal, price: Decimal) -> None:
         book = self.check_fresh(symbol)
         if side not in ("buy", "sell") or not _positive(quantity) or not _positive(price):
@@ -576,8 +592,7 @@ class RiskGuard:
         if self.position_limits and symbol not in self.position_limits:
             raise RiskViolation("unconfigured_market")
         assert self.account_state is not None
-        position_cap = self.position_limits.get(symbol, self.limits.max_position)
-        position_cap *= self.loss_headroom()
+        position_cap = self.position_cap(symbol)
         position = self.account_state.positions.get(symbol, Decimal("0"))
         pending_ids = set(self.pending)
         outstanding = list(self.pending.values()) + [

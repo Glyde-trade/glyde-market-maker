@@ -637,3 +637,17 @@ def test_a_stop_before_a_fill_is_re_read_says_the_position_may_have_moved():
     assert held == [{"market": 0, "side": "short"}]
     assert unmanaged_positions(config("live"), guard, "stopped") == ([], [])
     assert unmanaged_positions(config("paper"), guard, "risk_stop") == ([], [])
+
+
+def test_a_daily_loss_stop_names_the_position_it_leaves_unmanaged():
+    # gmm#261: the run stopped on daily_loss holding a long that Glyde liquidated 16 min later.
+    guard = RiskGuard(RiskLimits(max_position=D("0.1"), max_daily_loss=D(15)))
+    guard.update_account(Account(D(100), positions={"BTC": D("0.01738")}))
+    with pytest.raises(RiskViolation, match="daily_loss"):
+        guard.update_account(Account(D(85), positions={"BTC": D("0.01738")}))
+    lines, held = unmanaged_positions(config("live"), guard, "risk_stop")
+    assert lines == [
+        "LIVE: STOPPED HOLDING +0.01738 BTC (long); this position is not managed — "
+        "flatten it yourself or restart the bot",
+    ]
+    assert held == [{"market": 0, "side": "long"}]

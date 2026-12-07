@@ -263,6 +263,34 @@ def not_ready(health: tuple[str, str | None] | None) -> list[str]:
     ]
 
 
+def leverage_caps(markets: list[tuple[Config, Book]], equity: Decimal) -> list[str]:
+    """Each market whose max_position max_leverage x equity cuts at the current mid (gmm#261)."""
+    lines = []
+    for selected, book in markets:
+        if book.mid is None or book.mid <= 0:
+            continue
+        cap = selected.risk.max_leverage * equity / book.mid
+        if cap < selected.risk.max_position:
+            shown = cap.quantize(Decimal("0.00000001"), rounding=ROUND_FLOOR).normalize()
+            lines.append(
+                f"{selected.symbol}: max_position capped to {shown:f} by max_leverage "
+                f"{selected.risk.max_leverage.normalize():f} at equity {equity.normalize():f}"
+            )
+    return lines
+
+
+def loss_stop_warnings(config: Config, equity: Decimal) -> list[str]:
+    """A daily-loss stop too large for the account to reach before a liquidation (gmm#261)."""
+    loss = config.risk.max_daily_loss
+    if 2 * loss <= equity:
+        return []
+    return [
+        f"max_daily_loss {loss.normalize():f} is over half the account equity "
+        f"{equity.normalize():f}: the daily-loss stop may come too late to prevent a liquidation, "
+        "and the position it leaves is unmanaged. Lower max_daily_loss or add funds."
+    ]
+
+
 async def check(
     config: Config,
     directory: Path,
@@ -272,6 +300,7 @@ async def check(
 ) -> int:
     fixes = []
     details = []
+    warnings: list[str] = []
     path = _receipt_path(config, directory)
     path.unlink(missing_ok=True)
     try:
@@ -297,6 +326,7 @@ async def check(
     else:
         try:
             total = Decimal(0)
+            books: list[tuple[Config, Book]] = []
             factory = client_factory or OneApiClient
             async with factory(config) as client:
                 meta = await client.meta()
@@ -308,6 +338,7 @@ async def check(
                         )
                         continue
                     book = await client.book(selected.symbol)
+                    books.append((selected, book))
                     errors, summary, notional = _market_fixes(selected, matches[0], book)
                     fixes.extend(errors)
                     if summary:
@@ -320,8 +351,12 @@ async def check(
                 equity = getattr(client, "public_equity", None)
                 # gmm#194: an unfunded account passed here, then stopped on invalid_account.
                 if config.mode == "live" and equity is not None:
-                    if not await equity(config.owner) > 0:
+                    value = await equity(config.owner)
+                    if not value > 0:
                         fixes.append(UNFUNDED)
+                    else:
+                        details.extend(leverage_caps(books, value))
+                        warnings.extend(loss_stop_warnings(config, value))
             if (
                 config.risk.max_total_notional is not None
                 and total > config.risk.max_total_notional
@@ -335,6 +370,8 @@ async def check(
                 "Fix invalid strategy/market metadata or restore public meta "
                 "and fresh l2Book access."
             )
+    for warning in warnings:
+        report(f"WARNING: {warning}")
     if fixes:
         for line in details:
             report(line)

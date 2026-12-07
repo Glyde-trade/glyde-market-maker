@@ -52,6 +52,22 @@ def test_preset_is_a_bounded_live_btc_config(path, tmp_path):
     validate_strategy_config(config.strategy, config.strategy_config)
 
 
+@pytest.mark.parametrize("path", PRESETS, ids=lambda p: p.stem)
+def test_a_preset_on_a_small_account_holds_at_most_three_times_its_equity(path, tmp_path):
+    # gmm#261: hl-anchored's 0.02 BTC cap let a small account build a long ~10x its equity.
+    from decimal import Decimal as D
+
+    from glyde_mm.models import Account, Book, Level
+    from glyde_mm.risk import RiskGuard, RiskLimits
+
+    config = load_config(materialize(path, tmp_path))
+    assert config.risk.max_leverage <= 3
+    guard = RiskGuard(RiskLimits.from_config(config.risk), clock=lambda: 0.0)
+    guard.update_book(Book("BTC", (Level(D(58999), D(1)),), (Level(D(59001), D(1)),), 0, 0.0))
+    guard.update_account(Account(D(50), received_at=0.0))
+    assert guard.position_cap("BTC") * 59000 <= 3 * 50
+
+
 def test_presets_use_varied_logic():
     signatures = set()
     for path in PRESETS:

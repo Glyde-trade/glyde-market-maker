@@ -542,6 +542,7 @@ async def _run_session(
         max_orders_per_minute=config.risk.max_orders_per_minute,
         stale_book_seconds=float(config.risk.stale_book_seconds),
         account_age_seconds=float(config.risk.account_age_seconds),
+        max_leverage=config.risk.max_leverage,
     )
 
     def check_reference(book: Book) -> Decimal:
