@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.62]
+
+- A cleanup cancel the venue does not confirm no longer stops the bot once order history proves
+  every original it names closed. On 7 Dec at 01:52 UTC, after repeated host suspends and a
+  reconnect that failed twice, the live client's cleanup cancel was unconfirmed for an order the
+  venue had already closed. The read stream could not answer the fresh read that would have
+  cleared it, so the run stopped on `cancel_outcome_unknown` holding a position. The cleanup error
+  now names the unconfirmed orders. When history proves them closed, the cleanup is retried once
+  and the run continues. If history cannot prove them closed, or the retry fails, it still stops
+  as before (gmm#253).
+
 ## [0.7.61]
 
 - New `glyde-mm flatten <config>`: with the bot stopped, it cancels the bot's tagged orders and

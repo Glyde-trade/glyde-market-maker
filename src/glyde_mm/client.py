@@ -90,6 +90,14 @@ class OutcomeUnknown(OneApiError):
     """A submitted action may have committed; reconcile, do not blindly re-sign/retry."""
 
 
+class CleanupUnconfirmed(OneApiError):
+    """Cleanup cancel-all left originals unconfirmed; venue history may prove them closed."""
+
+    def __init__(self, requests: Sequence[CancelRequest]):
+        super().__init__("live cleanup cancellation unconfirmed")
+        self.requests = list(requests)
+
+
 class StreamDisconnected(OneApiError):
     """The socket closed or its transport failed; resubscribe from a fresh snapshot."""
 

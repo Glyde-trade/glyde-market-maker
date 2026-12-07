@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from .metrics import Metrics
 
 from .client import (
+    CleanupUnconfirmed,
     OneApiError,
     StreamDisconnected,
     SubscriptionDeferred,
@@ -429,8 +430,13 @@ class LiveStateClient:
             if (symbol is None or coin == symbol) and oid not in self._terminal
         ]
         results = await self.cancel_orders(requests)
-        if any(row.status not in {"cancelled", "already_closed"} for row in results):
-            raise OneApiError("live cleanup cancellation unconfirmed")
+        unconfirmed = [
+            request
+            for request, row in zip(requests, results, strict=True)
+            if row.status not in {"cancelled", "already_closed"}
+        ]
+        if unconfirmed:
+            raise CleanupUnconfirmed(unconfirmed)
         if self._failure is not None:
             # Every retained ID has a confirmed terminal/cancel receipt. A dead read stream
             # cannot confirm a new snapshot, and remains latched against reads or new orders.
