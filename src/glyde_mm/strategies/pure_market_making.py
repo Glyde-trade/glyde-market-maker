@@ -73,6 +73,8 @@ RATE_BACKOFF_SECONDS = 30.0
 # doubling while refusals repeat, up to 4s: a fast market can refuse several in a row.
 REFUSED_RETRY_SECONDS = 1.0
 REFUSED_RETRY_MAX_SECONDS = 4.0
+# A pool refresh can outlast seconds (GLYDE-744: 41 s); its retries keep doubling to this.
+POOL_REFRESH_RETRY_MAX_SECONDS = 30.0
 # Each refused retry steps back a quote spread, doubling up to this many spreads.
 REFUSED_STEP_MAX_SPREADS = 8
 _WOULD_CROSS = re.compile(r"would (?:have immediately matched|cross)", re.IGNORECASE)
@@ -1172,7 +1174,7 @@ class PureMarketMakingStrategy:
                 raise RuntimeError("order outcome unavailable")
         else:
             results = []
-        immediate_fill = refused = crossed = transient = False
+        immediate_fill = refused = crossed = transient = pool_refreshing = False
         for order, result in zip(orders, results, strict=True):
             if result.client_order_id not in (None, order.client_order_id):
                 raise RuntimeError("order identity mismatch")
@@ -1198,6 +1200,7 @@ class PureMarketMakingStrategy:
                     self._retry_refused = refused = True
                     if not would_cross(result):
                         transient = transient or retry_shortly(result.code)
+                        pool_refreshing = pool_refreshing or result.code == "POOL_REFRESHING"
                         continue
                     crossed = True
                     spread = (
@@ -1222,11 +1225,15 @@ class PureMarketMakingStrategy:
         )
         if refused:
             self._refused_streak += 1
+            if pool_refreshing:
+                ceiling = POOL_REFRESH_RETRY_MAX_SECONDS
+            elif crossed or transient:
+                ceiling = REFUSED_RETRY_MAX_SECONDS
+            else:
+                ceiling = float(self.config.order_refresh_time)
             delay = min(
                 REFUSED_RETRY_SECONDS * 2 ** (self._refused_streak - 1),
-                REFUSED_RETRY_MAX_SECONDS
-                if crossed or transient
-                else float(self.config.order_refresh_time),
+                ceiling,
                 self.config.order_refresh_time,
             )
             self._throttled_until = max(self._throttled_until, self.context.clock() + delay)
