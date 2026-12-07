@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from .client import (
     MAX_CANCEL_ENTRIES,
     ActionRefused,
+    CleanupUnconfirmed,
     EngineUnavailable,
     RateLimited,
     StreamDisconnected,
@@ -784,8 +785,11 @@ class RiskManagedClient:
                 self.guard.finish_execution(owned)
                 self._retire_owned(symbol)
                 raise VenueSweepDeferred("venue sweep awaits a fresh snapshot") from error
-            # gmm#242: an unknown cancel-all is answered once a fresh read shows nothing rests.
-            if not await self._rests_nothing(symbol):
+            # gmm#253: originals the cleanup could not confirm are retried once history proves
+            # them closed; gmm#242: otherwise a fresh read showing nothing resting answers it.
+            if not await self._cleanup_proven(error, symbol) and not await self._rests_nothing(
+                symbol
+            ):
                 failure = failure or error
         if failure is None and self.guard.halted in OUTCOME_LATCHES:
             # A prior run's latch: re-check once, now the sweep has closed what it names.
@@ -801,6 +805,18 @@ class RiskManagedClient:
 
         self.guard.finish_execution(owned)
         self._retire_owned(symbol)
+
+    async def _cleanup_proven(self, error: Exception, symbol: str | None) -> bool:
+        """History proves the unconfirmed cleanup originals closed and the cleanup retry lands."""
+        if not isinstance(error, CleanupUnconfirmed):
+            return False
+        if not await self._venue_proves_closed(error.requests, error):
+            return False
+        try:
+            await self._resending_rate_limited(lambda: self.client.cancel_all(symbol))
+        except Exception:
+            return False
+        return True
 
     async def _rests_nothing(self, symbol: str | None) -> bool:
         """A fresh venue read shows none of the bot's orders resting in symbol."""

@@ -13,10 +13,16 @@ from live_fake import SequencedFake
 from live_wire import batch, owner_roots
 from market_receipt import approved_market
 
-from glyde_mm.client import OneApiClient, OneApiError
+from glyde_mm.client import CleanupUnconfirmed, OneApiClient, OneApiError
 from glyde_mm.config import Config, RiskConfig
 from glyde_mm.live_state import LiveStateClient
-from glyde_mm.models import BOT_CLOID_PREFIX, CancelRequest, OrderRequest, OrderResult
+from glyde_mm.models import (
+    BOT_CLOID_PREFIX,
+    CancelRequest,
+    CancelResult,
+    OrderRequest,
+    OrderResult,
+)
 
 OWNER = "0x" + "1" * 40
 KEY = "0x" + "3" * 64
@@ -182,6 +188,33 @@ async def test_cleanup_after_a_gap_does_not_cancel_an_order_that_filled_at_its_r
         monkeypatch.setattr(source, "cancel_orders", cancel)
         await state.cancel_all("BTC")
         assert sent == []
+    finally:
+        await finish(http, state, stream)
+
+
+async def test_an_unconfirmed_cleanup_names_its_originals_and_a_proven_retry_lands(monkeypatch):
+    # gmm#253: after a wake, cleanup's cancel of an original the venue already closed was
+    # refused. The error names it, so history can prove it closed and the cleanup retry lands.
+    fake, http, source, state, stream = await started(monkeypatch)
+    try:
+        for cloid in ("0x" + "a" * 32, "0x" + "c" * 32):
+            await state.place_orders([OrderRequest("BTC", "buy", D("0.1"), D(99), cloid)])
+        refused, _ = [row.order_id for row in await state.open_orders()]
+        fake.emit_owner(skip=1)
+        await asyncio.sleep(0)
+
+        async def cancel(requests):
+            return [
+                CancelResult("rejected" if row.order_id == refused else "cancelled", row.order_id)
+                for row in requests
+            ]
+
+        monkeypatch.setattr(source, "cancel_orders", cancel)
+        with pytest.raises(CleanupUnconfirmed) as unconfirmed:
+            await state.cancel_all("BTC")
+        assert unconfirmed.value.requests == [CancelRequest("BTC", refused)]
+        state.mark_closed(unconfirmed.value.requests)
+        await state.cancel_all("BTC")
     finally:
         await finish(http, state, stream)
 

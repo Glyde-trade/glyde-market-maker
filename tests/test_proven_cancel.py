@@ -9,7 +9,7 @@ import pytest
 from test_multi_symbol import guard as multi_guard
 from test_risk import FakeClient, guard
 
-from glyde_mm.client import OutcomeUnknown, StreamDisconnected
+from glyde_mm.client import CleanupUnconfirmed, OutcomeUnknown, StreamDisconnected
 from glyde_mm.models import (
     CancelRequest,
     HistoricalOrder,
@@ -322,5 +322,79 @@ def test_a_reconnect_sweep_whose_retry_leaves_a_quote_resting_still_stops():
         with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
             await managed(g, client, proof).cancel_all("BTC")
         assert g.halted == "cancel_outcome_unknown" and len(calls) == 1
+
+    asyncio.run(scenario())
+
+
+class WokenLiveCleanup(LostReceipts):
+    """gmm#253: after a host wake and reconnect, the live cleanup cancel-all is unconfirmed for
+    originals the venue already closed, and the read stream cannot answer a fresh read."""
+
+    def __init__(self, lost, unconfirmed):
+        super().__init__(lost)
+        self.unconfirmed = list(unconfirmed)
+        self.closed = []
+
+    async def cancel_all(self, symbol=None):
+        self.all_cancels += 1
+        pending = [row for row in self.unconfirmed if row not in self.closed]
+        if pending:
+            raise CleanupUnconfirmed(pending)
+
+    def mark_closed(self, requests):
+        self.closed.extend(requests)
+
+    async def open_orders(self):
+        raise StreamDisconnected("live stream disconnected")
+
+
+def woken_proof(g, client, *, closed=True, unavailable_first=0):
+    """The runner's prove_closed: history shows every original closed and marks them so."""
+    calls = []
+
+    async def proof(requests):
+        calls.append(list(requests))
+        if not closed or len(calls) <= unavailable_first:
+            return False
+        if g.halted in OUTCOME_LATCHES:
+            history = [
+                HistoricalOrder(row.order_id, row.symbol, "canceled")
+                for row in g.execution_cancellations(None)
+            ]
+            g.resolve_cancel_latch([], history)
+        client.mark_closed(requests)
+        return True
+
+    return proof, calls
+
+
+def test_an_unconfirmed_cleanup_after_a_wake_that_history_proves_closed_keeps_running():
+    # gmm#253 (7 Dec 01:52): after 9-18 min host suspends and a reconnect that failed twice,
+    # latches resolved ("order history shows every original closed"), then the live cleanup
+    # cancel-all was unconfirmed and the run stopped holding a long position.
+    async def scenario():
+        g, _ = guard()
+        original = CancelRequest("BTC", "84")
+        remembered = CancelRequest("BTC", "83")  # Live client's pre-wake original; venue closed it.
+        client = WokenLiveCleanup(lost=3, unconfirmed=[remembered])  # Cancel, retry, sweep batch.
+        proof, calls = woken_proof(g, client, unavailable_first=1)
+        results = await managed(g, client, proof).cancel_orders([original])
+        assert [r.status for r in results] == ["already_closed"]
+        assert g.halted is None and g.execution_cancellations(None) == ()
+        assert client.all_cancels == 2  # The unconfirmed sweep, then its retry once proven.
+        assert [remembered] in calls
+
+    asyncio.run(scenario())
+
+
+def test_an_unconfirmed_cleanup_history_cannot_prove_closed_still_stops():
+    async def scenario():
+        g, _ = guard()
+        client = WokenLiveCleanup(lost=0, unconfirmed=[CancelRequest("BTC", "83")])
+        proof, _ = woken_proof(g, client, closed=False)
+        with pytest.raises(RiskViolation, match="cancel_outcome_unknown") as stopped:
+            await managed(g, client, proof).cancel_all("BTC")
+        assert isinstance(stopped.value.__cause__, CleanupUnconfirmed)
+        assert g.halted == "cancel_outcome_unknown"
 
     asyncio.run(scenario())
