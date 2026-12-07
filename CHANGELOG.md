@@ -4,6 +4,20 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.67]
+
+- New `risk.max_leverage`, default 3 (gmm#261). Each market's position is also capped at that
+  many times account equity at the current mid, whatever `max_position` allows. An order over
+  the cap is dropped like any other `max_position` refusal, and reducing a position always fits.
+  On 3 Dec a small account's absolute `max_position` of 0.02 BTC let the bot build a long about
+  10x its equity. The run stopped on `daily_loss` holding it, and Glyde liquidated it for about
+  four times the 15 USDC limit.
+- Live preflight reports `max_position capped to Q by max_leverage L at equity E` when the cap
+  applies. It also prints a `WARNING:` line when `max_daily_loss` is over half the account
+  equity, where the daily-loss stop may come too late to prevent a liquidation.
+- Tests pin the existing `STOPPED HOLDING` line on a `daily_loss` stop, and check that every
+  founder preset holds at most three times equity on a small account.
+
 ## [0.7.66]
 
 - The fast-market pause threshold is never below the nearest quote's distance from the centre:

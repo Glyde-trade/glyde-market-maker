@@ -837,3 +837,32 @@ def test_a_placement_refused_by_a_dropped_stream_retires_without_a_cancel_sweep(
         assert g.resume_after_disconnect()
 
     asyncio.run(scenario())
+
+
+def test_the_position_cap_never_exceeds_max_leverage_times_equity():
+    # gmm#261 (3 Dec 09:37): a small account's absolute max_position of 0.02 BTC let the bot
+    # build a long about 10x equity; it stopped on daily_loss and Glyde liquidated it for ~4x
+    # the 15 USDC limit. Equity 2 at mid 100 and 3x caps the position at 0.06, under 0.1.
+    now = [100.0, 1_700_000_000.0]
+    g = RiskGuard(
+        RiskLimits(max_position=D("0.1"), max_order_notional=D("10"), max_leverage=D(3)),
+        clock=lambda: now[0],
+        wall_clock=lambda: now[1],
+    )
+    g.update_book(Book())
+    g.update_account(Account(equity=D("2")))
+    g.validate_order("BTC", "buy", D("0.06"), D("99"))
+    with pytest.raises(RiskViolation, match="max_position"):
+        g.validate_order("BTC", "buy", D("0.061"), D("99"))
+    with pytest.raises(RiskViolation, match="max_position"):
+        g.validate_order("BTC", "sell", D("0.061"), D("99"))
+    # Reducing a long the cap has outgrown always fits.
+    g.update_account(Account(equity=D("2"), positions={"BTC": D("0.09")}))
+    g.validate_order("BTC", "sell", D("0.09"), D("99"))
+    assert g.position_cap("BTC") == D("0.06")
+
+
+def test_max_leverage_must_be_positive_and_bounded():
+    for value in (D(0), D(-1), D(101), D("NaN")):
+        with pytest.raises(ValueError, match="max_leverage"):
+            RiskLimits(max_leverage=value)

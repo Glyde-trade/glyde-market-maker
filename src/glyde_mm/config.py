@@ -34,6 +34,8 @@ class RiskConfig:
     account_age_seconds: Decimal = Decimal("10")
     max_orders_per_minute: int = 60
     max_total_notional: Decimal | None = None
+    # The position never exceeds this many times account equity at the mid (gmm#261).
+    max_leverage: Decimal = Decimal("3")
     # A stale book pauses its market; past this many seconds the run stops instead.
     max_stale_pause_seconds: Decimal = Decimal("300")
     # While Glyde reports its engine halted, the bot waits this long instead (not counted above).
@@ -127,6 +129,8 @@ class Config:
                 continue
             if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
                 raise ValueError("risk limits must be finite and positive")
+        if self.risk.max_leverage > 100:
+            raise ValueError("max_leverage must be at most 100")
 
         if self.markets:
             if (
