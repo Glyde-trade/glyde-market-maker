@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.63]
+
+- Pure market making shrinks each quote to fit `max_order_notional` at the live book, priced as
+  the risk guard prices it (the higher of the quote and Glyde's best ask). It is never shrunk
+  below Glyde's minimum order value. A side whose cap cannot fund a minimum order goes unquoted
+  and says so. Preflight sizes the same way: it reports `level N sized to Q to fit
+  max_order_notional`, and refuses only when the cap is below the minimum at the current book. On
+  7 Dec at 06:29 UTC, BTC rose until a skewed quote (twice `order_amount`) cost 25.12 against a
+  25 cap. Every restart then failed preflight and the bot stayed down with a position open. Grid
+  sizing is unchanged.
+
 ## [0.7.62]
 
 - A cleanup cancel the venue does not confirm no longer stops the bot once order history proves
