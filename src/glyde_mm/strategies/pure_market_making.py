@@ -855,9 +855,20 @@ class PureMarketMakingStrategy:
                 if not self.blocked:
                     self._report_unquoted()
 
+    def fast_market_threshold_bps(self) -> Decimal:
+        """The pause threshold, never under the nearest quote's distance from the centre: a
+        smaller move cannot reach the quotes (7 Dec: 25 bp against 40 bp quotes paused 60%)."""
+        configured = self.config.fast_market_pause_bps
+        if configured == ZERO:
+            return ZERO
+        nearest = max(
+            self.config.minimum_spread, min(self.config.bid_spread, self.config.ask_spread)
+        )
+        return max(configured, nearest * 10000)
+
     def _in_fast_market(self, book: Book | None) -> bool:
         """Whether the quote centre moves too fast to quote; says so once on each change."""
-        threshold = self.config.fast_market_pause_bps
+        threshold = self.fast_market_threshold_bps()
         if threshold == ZERO or book is None:
             return self._fast_market
         try:
