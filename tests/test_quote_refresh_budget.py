@@ -656,6 +656,17 @@ async def test_a_trading_disabled_code_retries_shortly_at_the_same_price():
     assert len({price for _, price in attempts}) == 1
 
 
+async def test_a_pool_refresh_backs_off_exponentially_instead_of_every_4_s():
+    # GLYDE-744 (7 Dec 19:00:16-19:00:57): POOL_REFRESHING lasted 41 s; retrying both sides
+    # every 4 s spent 24 orders and ran into the bot's own rate limit.
+    client, now, strategy = setup(order_refresh_time=60, order_levels=1)
+    client.code = "POOL_REFRESHING"
+    refusal = "order refused: Pool state is refreshing; retry shortly"
+    attempts = await refused_attempts(client, now, strategy, range(5, 100), refusal)
+    assert [t for t, _ in attempts] == [5, 6, 8, 12, 20, 36, 66, 96]
+    assert len({price for _, price in attempts}) == 1
+
+
 async def test_a_min_notional_code_keeps_the_long_backoff():
     client, now, strategy = setup(order_refresh_time=20, order_levels=1)
     client.code = "MIN_NOTIONAL"

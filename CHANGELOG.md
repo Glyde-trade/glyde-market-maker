@@ -4,6 +4,15 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.68]
+
+- A `POOL_REFRESHING` refusal now backs off exponentially, up to 30 s between retries. Before,
+  it retried every 4 s like other transient refusals (GLYDE-744). After the 19:00 UTC funding cut
+  on 7 Dec, Glyde refused placements this way for 41 s. Retrying both sides every 4 s spent 24
+  orders and ran into the bot's own rate limit.
+- 0.7.67 was tagged, but no release was built: its workflow failed to start during a GitHub
+  Actions outage. 0.7.68 includes its `max_leverage` change.
+
 ## [0.7.67]
 
 - New `risk.max_leverage`, default 3 (gmm#261). Each market's position is also capped at that
