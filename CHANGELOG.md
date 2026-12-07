@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.65]
+
+- A deferred venue sweep no longer ends the run once order history proves the latched originals
+  closed (gmm#257). On 7 Dec at 11:12 UTC an order action's transport failed. Its cancels came
+  back confirmed closed, and the venue sweep deferred while the stream was down. The latch
+  re-check ran only after a sweep that landed, so the placement latch stayed set and the run
+  stopped holding a position on `OutcomeUnknown (cause: VenueSweepDeferred)`. The re-check now
+  runs before every deferral as well. Every path that defers a sweep then hands it to the
+  reconnect loop, which waits for a fresh snapshot and repeats the sweep within the reconnect
+  window. This was the same shape as #242, #244 and #253. An unproven latch still stops the run.
+
 ## [0.7.64]
 
 - Pure market making lifts each quote to Glyde's minimum order value plus 1% whenever its size
