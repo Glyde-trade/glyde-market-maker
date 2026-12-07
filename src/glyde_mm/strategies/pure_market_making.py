@@ -367,6 +367,21 @@ def lifted_to_minimum(
     return max(quantity, minimum)
 
 
+def capped_to_order_notional(
+    context: StrategyContext, side: str, price: Decimal, quantity: Decimal, book: Book
+) -> Decimal:
+    """quantity, cut to what fits under max_order_notional as the risk guard prices it: the
+    higher of the rounded quote and Glyde's best ask (7 Dec: a price rise failed every restart)."""
+    if context.max_order_notional is None:
+        return quantity
+    rounding = ROUND_FLOOR if side == "buy" else ROUND_CEILING
+    price = (price / context.price_tick).to_integral_value(rounding=rounding) * context.price_tick
+    reference = max(price, book.asks[0].price)
+    if reference <= ZERO:
+        return quantity
+    return min(quantity, context.max_order_notional / reference)
+
+
 class PureMarketMakingStrategy:
     def __init__(self, context: StrategyContext, config: PureMarketMakingConfig) -> None:
         self.context = context
@@ -480,7 +495,13 @@ class PureMarketMakingStrategy:
                 # a short shrank the ask to $9.9 and every placement was refused).
                 if quantized_order(self.context, side, price, amount):
                     quantity = lifted_to_minimum(self.context, side, price, quantity)
-                order = quantized_order(self.context, side, price, quantity)
+                fitting = capped_to_order_notional(self.context, side, price, quantity, book)
+                order = quantized_order(self.context, side, price, fitting)
+                if order is None and quantized_order(self.context, side, price, quantity):
+                    reasons.setdefault(
+                        side, "max_order_notional is below Glyde's minimum order value"
+                    )
+                    continue
                 if order is not None:
                     order = self._behind_fence(order)
                 if order is None:

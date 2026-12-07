@@ -250,7 +250,8 @@ def test_live_cli_quotes_more_levels_than_one_glyde_action_holds(monkeypatch, tm
     assert fake.info({"type": "openOrders", "user": OWNER}) == []
 
 
-@pytest.mark.parametrize("risk", [{"max_position": "0.05"}, {"max_order_notional": "1"}])
+# Quotes shrink to fit max_order_notional (7 Dec), so a position cap is what the guard refuses.
+@pytest.mark.parametrize("risk", [{"max_position": "0.05"}])
 def test_paper_cli_risk_refusal_never_places_simulated_or_real_orders(monkeypatch, tmp_path, risk):
     result, fake, actions, reports, papers = exercise_cli(
         monkeypatch, tmp_path, command="paper", risk=risk
@@ -283,7 +284,8 @@ def test_live_cli_signs_places_and_cancels_through_actual_one_api(monkeypatch, t
     assert fake.info({"type": "userFills", "user": OWNER}) == []
 
 
-@pytest.mark.parametrize("risk", [{"max_position": "0.05"}, {"max_order_notional": "1"}])
+# Quotes shrink to fit max_order_notional (7 Dec), so a position cap is what the guard refuses.
+@pytest.mark.parametrize("risk", [{"max_position": "0.05"}])
 def test_live_cli_risk_rejection_never_reaches_exchange(monkeypatch, tmp_path, risk):
     result, fake, actions, _, papers = exercise_cli(monkeypatch, tmp_path, command="run", risk=risk)
     assert result == 1 and actions == [] and papers == []

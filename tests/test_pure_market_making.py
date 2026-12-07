@@ -115,6 +115,24 @@ def test_signed_perpetual_inventory_skew_saturates_and_targets_flat():
     ]
 
 
+def test_quote_size_shrinks_to_fit_the_order_size_cap_and_never_below_the_minimum():
+    # 7 Dec 06:29: BTC rose until a skewed quote (2 x order_amount) cost over max_order_notional,
+    # and every restart failed. A quote takes what fits under the cap at the guard's price.
+    client, s = setup(inventory_skew_enabled=True)
+    s.context = replace(s.context, max_order_notional=D(152), min_notional=D(10))
+    short = s.quotes(book(), replace(client.current, positions={"BTC": D(-1)}))
+    # The guard prices the bid's 1.5 at Glyde's ask (101): 151.5, under the cap.
+    assert [(o.side, o.quantity) for o in short] == [("buy", D("1.5")), ("sell", D("0.5"))]
+    s.context = replace(s.context, max_order_notional=D(120))
+    capped = s.quotes(book(), replace(client.current, positions={"BTC": D(-1)}))
+    # The guard prices a bid at Glyde's ask (101): 120 / 101 floors to 1.188.
+    assert [(o.side, o.quantity) for o in capped] == [("buy", D("1.188")), ("sell", D("0.5"))]
+    assert all(o.quantity * max(o.price, D(101)) <= D(120) for o in capped)
+    s.context = replace(s.context, max_order_notional=D(9))
+    assert s.quotes(book(), client.current) == ()
+    assert set(s.unquoted.values()) == {"max_order_notional is below Glyde's minimum order value"}
+
+
 def test_inventory_price_skew_moves_quotes_away_from_the_side_growing_the_position():
     # A short at half its skew range lifts both quotes by half the skew: the ask moves away from
     # rallies and the bid toward the market, so inventory heads back to target (1 Dec 2026).

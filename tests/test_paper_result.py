@@ -196,7 +196,7 @@ def test_actual_cli_timer_public_tape_report_and_fail_closed_paths(monkeypatch, 
     monkeypatch.setattr(cli, "run_strategy", run)
     if failure == "refusal":
         data = yaml.safe_load(path.read_text())
-        data["risk"]["max_order_notional"] = "0.01"
+        data["risk"]["max_position"] = "0.0005"
         path.write_text(yaml.safe_dump(data))
     code = cli.main(
         [
@@ -231,7 +231,9 @@ def test_actual_cli_timer_public_tape_report_and_fail_closed_paths(monkeypatch, 
         assert code == 0 and row["pause_counts"]["disconnect"] == 1
         assert row["outcome"] == "stopped"
     else:
-        assert code == 1 and row["quotes"]["refused_by_reason"] == {"max_order_notional": 2}
+        # A refused quote is counted and the session runs on to its timer.
+        assert code == 0 and row["quotes"]["refused_by_reason"] == {"max_position": 2}
+        assert row["quotes"]["placed"] == 0 and row["outcome"] == "stopped"
 
 
 async def test_signal_is_not_duration_completion_and_summary_is_retained(monkeypatch, tmp_path):

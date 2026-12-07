@@ -182,15 +182,29 @@ def _market_fixes(config: Config, market: JsonObject, book: Book) -> tuple[list[
         fixes.append(f"{symbol}: order_amount must be a multiple of {step:f} base.")
     total = Decimal(0)
     notional = Decimal(0)
-    for i, (quantity, price) in enumerate(zip(quantities, prices, strict=True), 1):
+    sized = []
+    cap = config.risk.max_order_notional
+    for i, (quantity, price, bid) in enumerate(zip(quantities, prices, bids, strict=True), 1):
         reference = max(
             book.asks[0].price, (price / tick).to_integral_value(rounding=ROUND_CEILING) * tick
         )
         cost = quantity * reference
-        if cost > config.risk.max_order_notional:
+        if cost > cap and isinstance(policy, PureMarketMakingConfig):
+            # Quotes shrink to fit the cap at the live book, so a price rise is not a refusal.
+            quantity = (cap / reference / step).to_integral_value(rounding=ROUND_FLOOR) * step
+            cost = quantity * reference
+            lowest = (bid / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+            if quantity * lowest < rules.minimum_notional:
+                fixes.append(
+                    f"{symbol}: max_order_notional {cap:f} is below minimumNotionalUsd "
+                    f"{rules.minimum_notional:f} at the current book; raise it within your risk "
+                    "limits."
+                )
+            sized.append(f"level {i} sized to {quantity:f} to fit max_order_notional {cap:f}")
+        elif cost > cap:
             fixes.append(
                 f"{symbol}: reduce level {i} quantity; {cost:f} exceeds max_order_notional "
-                f"{config.risk.max_order_notional:f} at the current book."
+                f"{cap:f} at the current book."
             )
         total += quantity
         notional += cost
@@ -203,6 +217,8 @@ def _market_fixes(config: Config, market: JsonObject, book: Book) -> tuple[list[
         f"{symbol}: quantity_step={step:f}, minimum_notional_usd={rules.minimum_notional:f}, "
         f"tick={rules.price_tick:f}, one_side={total:f} (nominal current-book check)"
     )
+    if sized:
+        details += "; " + "; ".join(sized)
     return fixes, details, notional
 
 

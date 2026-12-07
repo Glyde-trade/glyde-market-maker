@@ -101,23 +101,16 @@ async def test_public_pass_records_exact_hash_without_private_or_signing(tmp_pat
     [
         ({"strategy_config": {"order_amount": "0.0001"}}, "minimumNotionalUsd"),
         ({"strategy_config": {"order_amount": "0.001001"}}, "order_amount must be a multiple"),
-        ({"strategy_config": {"order_amount": "1"}}, "max_order_notional"),
+        (
+            {"risk": RiskConfig(max_position=D(1), max_order_notional=D(5))},
+            "max_order_notional 5 is below minimumNotionalUsd",
+        ),
         (
             {
                 "strategy_config": {"order_amount": "0.1", "order_levels": 4},
                 "risk": RiskConfig(max_position=D("0.3"), max_order_notional=D(25)),
             },
             "max_position",
-        ),
-        (
-            {
-                "strategy_config": {
-                    "order_amount": "0.1",
-                    "order_levels": 2,
-                    "order_level_amount": "0.2",
-                }
-            },
-            "level 2 quantity",
         ),
     ],
 )
@@ -128,6 +121,33 @@ async def test_exact_configuration_fixes_no_receipt(tmp_path, changes, fix):
     assert not any(line.startswith("PASS") for line in lines)
     with pytest.raises(MarketPreflightRequired):
         require_preflight(config, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "strategy_config,sized",
+    [
+        # 7 Dec 06:29: at BTC ~48.3k a skewed 2 x 0.00026 quote cost 25.12 over a 25 cap, and
+        # every restart failed. Quotes shrink to fit the cap, so preflight passes and says so.
+        ({"order_amount": "0.2"}, "level 1 sized to 0.24752 to fit max_order_notional 25"),
+        ({"order_amount": "1", "inventory_skew_enabled": False}, "level 1 sized to 0.24752"),
+        (
+            {
+                "order_amount": "0.11",
+                "order_levels": 2,
+                "order_level_amount": "0.2",
+                "inventory_skew_enabled": False,
+            },
+            "level 2 sized to 0.24752",
+        ),
+    ],
+)
+async def test_a_quote_over_the_order_size_cap_is_sized_down_not_refused(
+    tmp_path, strategy_config, sized
+):
+    config, lines = replace(selected(), strategy_config=strategy_config), []
+    assert await check(config, tmp_path, client_factory=Public().factory, report=lines.append) == 0
+    assert lines[0].startswith("PASS") and sized in lines[0]
+    require_preflight(config, tmp_path)
 
 
 @pytest.mark.parametrize(
