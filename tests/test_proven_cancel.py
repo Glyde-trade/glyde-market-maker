@@ -398,3 +398,47 @@ def test_an_unconfirmed_cleanup_history_cannot_prove_closed_still_stops():
         assert g.halted == "cancel_outcome_unknown"
 
     asyncio.run(scenario())
+
+
+class LostPlacementClosedOnVenue(LostPlacement):
+    """gmm#257: the placement's transport fails, but its cancel answers already_closed (the
+    venue closed it), and the venue cancel-all read fails while the stream is down."""
+
+    async def cancel_orders(self, orders):
+        self.cancelled.extend(orders)
+        return [SimpleNamespace(status="already_closed") for _ in orders]
+
+
+def placement_history_proof(g):
+    """The runner's prove_closed when historicalOrders lists every latched placement closed."""
+    calls = []
+
+    async def proof(requests):
+        calls.append(list(requests))
+        if g.halted in OUTCOME_LATCHES:
+            closed = [
+                HistoricalOrder(str(90 + i), row.symbol, "canceled", row.client_order_id)
+                for i, row in enumerate(g.execution_cancellations(None))
+            ]
+            assert g.resolve_cancel_latch([], closed)
+        return True
+
+    return proof, calls
+
+
+def test_a_placement_latch_with_confirmed_cancels_and_a_deferred_sweep_reconnects():
+    # gmm#257 (7 Dec 11:12): an order action's transport failed, its originals were closed on
+    # the venue, the venue sweep deferred, and OutcomeUnknown (cause VenueSweepDeferred) ended
+    # the run holding a position.
+    async def scenario():
+        g, _ = guard()
+        proof, calls = placement_history_proof(g)
+        client = LostPlacementClosedOnVenue()
+        with pytest.raises(VenueSweepDeferred):
+            await managed(g, client, proof).place_orders(
+                [OrderRequest("BTC", "buy", D("0.01"), D(99))]
+            )
+        assert g.halted is None and g.execution_cancellations(None) == ()
+        assert g.resume_after_disconnect() and len(calls) == 1 and not g.pending
+
+    asyncio.run(scenario())

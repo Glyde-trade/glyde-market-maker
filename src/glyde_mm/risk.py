@@ -781,7 +781,8 @@ class RiskManagedClient:
         except Exception as error:
             if deferrable and failure is None and reconnectable(error):
                 # A transient read failure leaves no unknown original; the next connection's
-                # reconcile repeats the sweep before any quote.
+                # reconcile repeats the sweep before any quote. gmm#257: settle a latch first.
+                await self._recheck_latch()
                 self.guard.finish_execution(owned)
                 self._retire_owned(symbol)
                 raise VenueSweepDeferred("venue sweep awaits a fresh snapshot") from error
@@ -791,12 +792,8 @@ class RiskManagedClient:
                 symbol
             ):
                 failure = failure or error
-        if failure is None and self.guard.halted in OUTCOME_LATCHES:
-            # A prior run's latch: re-check once, now the sweep has closed what it names.
-            latched = self.guard.execution_cancellations(None)
-            if self.order_proof is not None and latched:
-                with suppress(Exception):
-                    await self.order_proof(latched)
+        if failure is None:
+            await self._recheck_latch()
         if failure is not None:
             if latched_before and self.guard.halted is None:
                 # This sweep's proof cleared the latch, but what failed after it is still unknown.
@@ -918,6 +915,16 @@ class RiskManagedClient:
             for key, order in self.guard.pending.items()
             if symbol is not None and order.symbol != symbol
         }
+
+    async def _recheck_latch(self) -> None:
+        """A latch the sweep's originals name: re-check once, whether the venue sweep landed
+        or awaits a fresh snapshot, so a proven latch never outlives the sweep."""
+        if self.guard.halted not in OUTCOME_LATCHES:
+            return
+        latched = self.guard.execution_cancellations(None)
+        if self.order_proof is not None and latched:
+            with suppress(Exception):
+                await self.order_proof(latched)
 
     async def _cancel_and_halt(self, reason: str, *, deferrable: bool = True) -> None:
         self.guard.halted = self.guard.halted or reason
