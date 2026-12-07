@@ -551,7 +551,7 @@ async def managed_paper_strategy(**values):
     client = RiskManagedClient(raw, guard, cleanup_symbol="BTC")
     context = StrategyContext(client, "BTC", D(".01"), D(".001"), clock=lambda: clock[0])
     selected = PureMarketMakingConfig(
-        order_amount=D(1), bid_spread=D(".01"), ask_spread=D(".02"), **values
+        **{"order_amount": D(1), "bid_spread": D(".01"), "ask_spread": D(".02"), **values}
     )
     strategy = PureMarketMakingStrategy(context, selected)
     await strategy.on_book(observed)
@@ -752,6 +752,8 @@ def fast_market(**options):
     # 3 Dec 05:00-06:10: BTC fell 3.4% and re-quoting into the move cost 189 fills.
     clock = [0.0]
     client, s = setup(order_refresh_time=60, fast_market_pause_bps=D(25), **options)
+    # Quotes inside the 25 bp threshold, so it is not raised to the quote distance.
+    s.config = replace(s.config, bid_spread=D("0.001"), ask_spread=D("0.002"))
     lines = []
     s.context = replace(s.context, clock=lambda: clock[0], report=lines.append)
 
@@ -807,6 +809,26 @@ async def test_quoting_resumes_once_the_market_stays_calm():
     ]
     await tick(361)
     assert len(lines) == 2 and len(s._active) == 2
+
+
+async def test_the_pause_threshold_is_never_under_the_nearest_quote_distance():
+    # 7 Dec 15:25-17:26: a 25 bp pause against quotes 40 bp out paused 16 times on moves that
+    # could not reach the quotes, and the bot quoted about 40% of two hours.
+    c, s, lines, tick = fast_market()
+    s.config = replace(s.config, bid_spread=D("0.004"), ask_spread=D("0.005"))
+    assert s.fast_market_threshold_bps() == D(40)
+    await tick(0, "100")
+    await tick(10, "100.3")  # 30 bp: over the configured 25, inside the 40 bp quotes.
+    assert lines == [] and "cancel" not in [name for name, _ in c.calls]
+    await tick(20, "100.41")
+    assert lines == ["BTC: fast market (41 bp in 60 s); quotes pulled"]
+    # A wider configured threshold is kept, and 0 still turns the pause off.
+    assert replace_threshold(s, D(60)) == D(60) and replace_threshold(s, D(0)) == 0
+
+
+def replace_threshold(s, bps):
+    s.config = replace(s.config, fast_market_pause_bps=bps)
+    return s.fast_market_threshold_bps()
 
 
 async def test_a_move_under_the_threshold_keeps_quoting():
@@ -1064,8 +1086,8 @@ async def test_the_hyperliquid_reference_top_prices_the_flatten():
     )
     config = PureMarketMakingConfig(
         order_amount=D(1),
-        bid_spread=D("0.01"),
-        ask_spread=D("0.02"),
+        bid_spread=D("0.001"),
+        ask_spread=D("0.002"),
         reference_source="hyperliquid",
         fast_market_pause_bps=D(25),
         fast_market_flatten_threshold=D("0.5"),
@@ -1097,8 +1119,8 @@ def hyperliquid_flattening(quote_top):
     )
     config = PureMarketMakingConfig(
         order_amount=D(1),
-        bid_spread=D("0.01"),
-        ask_spread=D("0.02"),
+        bid_spread=D("0.001"),
+        ask_spread=D("0.002"),
         reference_source="hyperliquid",
         fast_market_pause_bps=D(25),
         fast_market_flatten_threshold=D("0.5"),
@@ -1200,7 +1222,10 @@ async def test_the_risk_layer_sends_a_reduce_only_ioc_flatten_within_max_positio
     from glyde_mm.models import Trade
 
     raw, client, s, clock = await managed_paper_strategy(
-        fast_market_pause_bps=D(25), fast_market_flatten_threshold=D("0.5")
+        fast_market_pause_bps=D(25),
+        fast_market_flatten_threshold=D("0.5"),
+        bid_spread=D("0.001"),
+        ask_spread=D("0.002"),
     )
     lines = []
     s.context = replace(s.context, report=lines.append)

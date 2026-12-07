@@ -4,6 +4,15 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.66]
+
+- The fast-market pause threshold is never below the nearest quote's distance from the centre:
+  the smaller of `bid_spread` and `ask_spread`, and at least `minimum_spread`. A smaller move
+  cannot reach the quotes, so a lower `fast_market_pause_bps` is raised to it. A wider setting
+  is kept, and 0 still turns the pause off. On 7 Dec, from 15:25 to 17:26 UTC, a 25 bp pause
+  against quotes 40 bp out paused 16 times on moves that could not reach them, and the bot
+  quoted about 40% of those two hours.
+
 ## [0.7.65]
 
 - A deferred venue sweep no longer ends the run once order history proves the latched originals
