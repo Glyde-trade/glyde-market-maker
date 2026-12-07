@@ -82,6 +82,8 @@ FLATTEN_RETRY_SECONDS = 30.0
 # The flatten cap widens this many bp for each second the reference book has aged.
 FLATTEN_BPS_PER_SECOND_OF_AGE = Decimal(1)
 FLATTENS_PER_PAUSE = 2
+# A quote lifted to Glyde's minimum order value clears it by this fraction.
+MINIMUM_MARGIN = Decimal("0.01")
 
 
 def would_cross(result: OrderResult) -> bool:
@@ -354,14 +356,16 @@ def plain(value: Decimal | None) -> str:
 
 
 def lifted_to_minimum(
-    context: StrategyContext, side: str, price: Decimal, quantity: Decimal
+    context: StrategyContext, side: str, price: Decimal, quantity: Decimal, margin: Decimal = ZERO
 ) -> Decimal:
-    """quantity, raised to Glyde's minimum notional at price as quantized_order rounds it."""
+    """quantity, raised to Glyde's minimum notional (plus margin) at price as quantized_order
+    rounds it."""
     rounding = ROUND_FLOOR if side == "buy" else ROUND_CEILING
     price = (price / context.price_tick).to_integral_value(rounding=rounding) * context.price_tick
     if price <= ZERO:
         return quantity
-    minimum = (context.min_notional / price / context.quantity_step).to_integral_value(
+    floor = context.min_notional * (ONE + margin)
+    minimum = (floor / price / context.quantity_step).to_integral_value(
         rounding=ROUND_CEILING
     ) * context.quantity_step
     return max(quantity, minimum)
@@ -491,10 +495,11 @@ class PureMarketMakingStrategy:
                 if quantity <= ZERO:
                     reasons.setdefault(side, "size skew at its limit")
                     continue
-                # Skew shrinks a level Glyde accepts no further than its minimum (30 Nov 20:46:
-                # a short shrank the ask to $9.9 and every placement was refused).
-                if quantized_order(self.context, side, price, amount):
-                    quantity = lifted_to_minimum(self.context, side, price, quantity)
+                # Neither skew nor a price drop takes a level under Glyde's minimum (30 Nov 20:46,
+                # 7 Dec 07:44); the cap below is the only limit on lifting it.
+                quantity = lifted_to_minimum(
+                    self.context, side, price, quantity, margin=MINIMUM_MARGIN
+                )
                 fitting = capped_to_order_notional(self.context, side, price, quantity, book)
                 order = quantized_order(self.context, side, price, fitting)
                 if order is None and quantized_order(self.context, side, price, quantity):
