@@ -933,6 +933,7 @@ async def _run_session(
                             await strategies[fill.symbol].on_fill(fill)
                         # After the fills, so a fill the cut carries is applied before its close.
                         for symbol, oid, status in frame.get("closed", ()):
+                            managed.order_closed(oid)
                             closed = getattr(strategies.get(symbol), "on_order_closed", None)
                             if closed is not None:
                                 closed(oid, status)

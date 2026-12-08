@@ -1202,6 +1202,13 @@ class RiskManagedClient:
                     CancelResult("already_closed", r.order_id, r.client_order_id) for r in orders
                 ]
 
+    def order_closed(self, order_id: str) -> None:
+        """Glyde reported a bot order terminal: release its reservation (gmm#219). One it closed
+        before any open-orders read showed it resting otherwise counted until a reconnect."""
+        key = self._order_ids.get(order_id)
+        if key is not None:
+            self.guard.pending.pop(key, None)
+
     def _proven_by_sweep(self, error: BaseException) -> bool:
         """An unknown cancel outcome that the halt sweep then proved closed on the venue."""
         unknown = isinstance(error, Exception) and not any(

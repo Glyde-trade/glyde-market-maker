@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.69]
+
+- When Glyde reports a bot order terminal (cancelled, rejected or filled), the risk guard now
+  releases that order's reservation (gmm#219). Before, an order Glyde closed by itself before any
+  open-orders read showed it resting stayed reserved until a reconnect. It still counted toward
+  the position cap, so the next order on that side could be refused as over the cap. 0.7.40
+  (#220) had already fixed the strategy side of #219: such a quote is dropped and re-quoted.
+
 ## [0.7.68]
 
 - A `POOL_REFRESHING` refusal now backs off exponentially, up to 30 s between retries. Before,
