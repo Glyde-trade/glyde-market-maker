@@ -866,3 +866,21 @@ def test_max_leverage_must_be_positive_and_bounded():
     for value in (D(0), D(-1), D(101), D("NaN")):
         with pytest.raises(ValueError, match="max_leverage"):
             RiskLimits(max_leverage=value)
+
+
+def test_a_reservation_glyde_closed_before_it_was_seen_resting_stops_counting():
+    # gmm#219: a resting order Glyde cancelled by itself before any open-orders read showed it
+    # stayed reserved until a reconnect, still counting toward the position cap.
+    async def scenario():
+        g, _ = guard()
+        client = FakeClient()
+        managed = RiskManagedClient(client, g)
+        [placed] = await managed.place_orders([Order(quantity=D("0.06"))])
+        assert placed.status == "resting" and len(g.pending) == 1
+        client.orders = []  # Glyde closed it; no read ever showed it resting.
+        managed.order_closed(placed.order_id)
+        [second] = await managed.place_orders([Order(quantity=D("0.06"))])
+        # 0.06 + 0.06 is over the 0.1 cap only if the closed order still counts.
+        assert second.status == "resting" and len(g.pending) == 1
+
+    asyncio.run(scenario())
