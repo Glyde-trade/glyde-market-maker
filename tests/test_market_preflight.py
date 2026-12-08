@@ -17,6 +17,7 @@ from glyde_mm import cli, market_preflight
 from glyde_mm.client import OneApiClient
 from glyde_mm.config import Config, MarketConfig, RiskConfig
 from glyde_mm.market_preflight import MarketPreflightRequired, check, config_hash, require_preflight
+from glyde_mm.models import bot_client_order_id
 from glyde_mm.runner import run
 from glyde_mm.testing import FakeOneApiServer
 
@@ -50,6 +51,7 @@ class Public:
         self.metadata = metadata
         self.requests = []
         self.equity = "250.0"
+        self.open_orders = []
         self.health = (200, {"state": "READY", "reason": None})
 
     def handle(self, request):
@@ -66,6 +68,10 @@ class Public:
             # Glyde answers an address's equity publicly; the preflight sends no key for it.
             assert body["user"] == "0x" + "1" * 40
             return httpx.Response(200, json={"marginSummary": {"accountValue": self.equity}})
+        if body["type"] == "openOrders":
+            # Resting orders are public by address too; still no key.
+            assert body["user"] == "0x" + "1" * 40
+            return httpx.Response(200, json=self.open_orders)
         assert body["type"] in {"meta", "l2Book"} and "user" not in body
         result = self.fake.info(body)
         if body["type"] == "meta":
@@ -89,7 +95,12 @@ async def test_public_pass_records_exact_hash_without_private_or_signing(tmp_pat
     assert len(lines) == 1 and lines[0].startswith(f"PASS {config_hash(config)}")
     assert "GLYDE_API_PRIVATE_KEY=present" in lines[0] and "tick=" in lines[0]
     assert "never-read" not in lines[0]
-    assert [r["type"] for r in public.requests] == ["meta", "l2Book", "clearinghouseState"]
+    assert [r["type"] for r in public.requests] == [
+        "meta",
+        "l2Book",
+        "clearinghouseState",
+        "openOrders",
+    ]
     require_preflight(config, tmp_path)
     receipt = next(tmp_path.glob("preflight-*.json"))
     assert receipt.stat().st_mode & 0o777 == 0o600
@@ -570,3 +581,37 @@ def test_a_live_start_on_an_unfunded_account_says_to_deposit():
 
     message = cli.risk_stop_hint(RiskViolation("invalid_account"))
     assert "no funds" in message and "at least 5 USDC" in message
+
+
+async def test_other_clients_resting_orders_are_shown_against_the_position_cap(tmp_path):
+    # gmm#265: another client's resting bids on the shared account used up the bot's cap.
+    def order(oid, side, size, cloid=None):
+        return {
+            "oid": oid,
+            "coin": "BTC",
+            "side": side,
+            "sz": size,
+            "limitPx": "90",
+            "cloid": cloid,
+        }
+
+    public, lines = Public(), []
+    public.open_orders = [
+        order(1, "B", "0.0003"),
+        order(2, "B", "0.0003"),
+        order(3, "A", "0.0002"),
+        order(4, "B", "0.5", bot_client_order_id()),
+    ]
+    assert (
+        await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 0
+    )
+    assert (
+        "BTC: other clients' resting orders count toward the position cap: "
+        "2 buys 0.0006, 1 sells 0.0002"
+    ) in lines[0]
+    public.open_orders = [order(4, "B", "0.5", bot_client_order_id())]
+    lines.clear()
+    assert (
+        await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 0
+    )
+    assert "other clients" not in lines[0]

@@ -277,7 +277,7 @@ Each entry in `markets` has these keys:
 | `account_age_seconds` | `10` | Positive account-observation age limit, at most 3600 seconds at runtime. |
 | `max_orders_per_minute` | 60 | Rolling individual placement-attempt budget, integer 1–6000, shared by all markets. |
 | `max_total_notional` | null | Optional positive gross position-plus-orders bound across markets; mandatory with `markets`. No cross-asset netting. |
-| `max_leverage` | `3` | Above 0, at most 100. Each market's position is also capped at this many times account equity at the current mid, whatever `max_position` allows, so a small account cannot build a position many times its equity (gmm#261). Preflight reports the capped size and warns when `max_daily_loss` is over half the equity, where the daily-loss stop may come too late to prevent a liquidation. |
+| `max_leverage` | `3` | Above 0, at most 100. Each market's position is also capped at this many times account equity at the current mid, whatever `max_position` allows, so a small account cannot build a position many times its equity (gmm#261). Preflight reports the capped size and warns when `max_daily_loss` is over half the equity, where the daily-loss stop may come too late to prevent a liquidation. Every resting order on the account counts toward the cap, including other clients' orders on a shared account, because they become position when they fill. A side refused for this says how much of the cap is the bot's own position and orders and how much is other clients' resting orders, and preflight lists those other orders (gmm#265). |
 
 ### Execution keys accepted by all four built-in strategies
 
