@@ -6,7 +6,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from glyde_mm.models import Account, Book, CancelResult, Fill, Level, OrderResult
+from glyde_mm.models import Account, Book, CancelResult, Fill, Level, OpenOrder, OrderResult
 from glyde_mm.risk import StaleMarket
 from glyde_mm.strategies import (
     PureMarketMakingConfig,
@@ -646,6 +646,29 @@ def test_an_ask_through_glydes_bid_is_held_inside_the_book():
     s, account, _ = hl_strategy("59880")
     quotes = s.quotes(glyde_book("59950", "59951"), account)
     assert ("sell", D("59951")) in [(o.side, o.price) for o in quotes]
+
+
+async def test_a_side_capped_by_other_clients_orders_says_so():
+    # gmm#265: the unquoted reason names the other clients' orders that used up the cap.
+    raw, client, s, _ = await managed_paper_strategy()
+    foreign = OpenOrder("900", "BTC", "buy", D("2.5"), D(50))
+    own_orders = raw.open_orders
+
+    async def with_foreign():
+        return [*await own_orders(), foreign]
+
+    raw.open_orders = with_foreign
+    try:
+        await s.on_tick()
+        assert s.unquoted["buy"] == (
+            "max_position risk cap (cap 2.5: bot position 0 + own buys 1 "
+            "+ other clients' 1 resting buys 2.5)"
+        )
+        assert "sell" not in s.unquoted
+    finally:
+        raw.open_orders = own_orders
+        await s.stop()
+        await client.close()
 
 
 async def test_a_side_left_unquoted_is_reported_once_with_its_reason():

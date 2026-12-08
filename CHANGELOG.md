@@ -4,6 +4,15 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.70]
+
+- A side left unquoted by the position cap now says why: the cap, the bot's own position and
+  orders, and the count and total size of other clients' resting orders on that side (gmm#265).
+  Other clients' orders on a shared account still count toward the cap, since they become
+  position when they fill. Before, four bids from another client used up the cap on a small
+  account, and the log said only `no bid quoted: max_position risk cap`. Preflight now lists
+  other clients' resting orders too.
+
 ## [0.7.69]
 
 - When Glyde reports a bot order terminal (cancelled, rejected or filled), the risk guard now

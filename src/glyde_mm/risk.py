@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -60,6 +60,14 @@ RATE_LIMIT_RETRY_WINDOW_SECONDS = 300.0
 
 class RiskViolation(RuntimeError):
     """A quote was refused before dispatch; the message contains no credentials."""
+
+
+class PositionCapExceeded(RiskViolation):
+    """max_position refused an order; detail splits the bot's exposure from other clients'."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("max_position")
+        self.detail = detail
 
 
 class StaleMarket(RiskViolation):
@@ -170,6 +178,11 @@ def venue_shows_open(requests: Sequence[CancelRequest], open_orders: Sequence[Op
 
 def _positive(value: Decimal) -> bool:
     return isinstance(value, Decimal) and value.is_finite() and value > 0
+
+
+def _shown(value: Decimal) -> str:
+    """A size for a log line: at most 8 decimals, trailing zeros dropped."""
+    return f"{value.quantize(Decimal('0.00000001'), rounding=ROUND_DOWN).normalize():f}"
 
 
 class RiskGuard:
@@ -598,23 +611,34 @@ class RiskGuard:
         outstanding = list(self.pending.values()) + [
             order for order in self.open_orders if order.client_order_id not in pending_ids
         ]
-        buys = quantity if side == "buy" else Decimal("0")
-        sells = quantity if side == "sell" else Decimal("0")
+        # Other clients' orders on a shared account count too: they are position once filled.
+        own = {"buy": Decimal("0"), "sell": Decimal("0")}
+        foreign = {"buy": Decimal("0"), "sell": Decimal("0")}
+        foreign_count = {"buy": 0, "sell": 0}
+        own[side] += quantity
         for order in outstanding:
             if order.symbol != symbol:
                 continue
             if order.side not in ("buy", "sell") or not _positive(order.quantity):
                 raise RiskViolation("invalid_open_order")
-            if order.side == "buy":
-                buys += order.quantity
+            if order.client_order_id in pending_ids or is_bot_order(order.client_order_id):
+                own[order.side] += order.quantity
             else:
-                sells += order.quantity
+                foreign[order.side] += order.quantity
+                foreign_count[order.side] += 1
+        buys = own["buy"] + foreign["buy"]
+        sells = own["sell"] + foreign["sell"]
         # Check only the side this order adds to: an order reducing exposure always fits, even
         # when a shrunken (loss-scaled) cap is already below the current position.
         if (side == "buy" and position + buys > position_cap) or (
             side == "sell" and position - sells < -position_cap
         ):
-            raise RiskViolation("max_position")
+            sign = "+" if side == "buy" else "-"
+            raise PositionCapExceeded(
+                f"cap {_shown(position_cap)}: bot position {_shown(position)} "
+                f"{sign} own {side}s {_shown(own[side])} {sign} other clients' "
+                f"{foreign_count[side]} resting {side}s {_shown(foreign[side])}"
+            )
 
         if self.limits.max_total_notional is not None:
             self._check_total_notional(outstanding, symbol, side, quantity, price)
@@ -998,24 +1022,25 @@ class RiskManagedClient:
                 self.guard.update_account(await self.client.account())
                 self.guard.set_open_orders(await self.client.open_orders())
                 self._ensure_running()
-                over_cap: set[str] = set()
+                over_cap: dict[str, str] = {}
                 for order in prepared:
                     assert order.client_order_id is not None
                     try:
                         self.guard.reserve(order)
-                    except RiskViolation as error:
+                    except PositionCapExceeded as error:
                         # Over the position cap: drop this order (the side adding inventory)
                         # and keep quoting the rest instead of stopping the run.
-                        if str(error) != "max_position":
-                            raise
-                        over_cap.add(order.client_order_id)
+                        over_cap[order.client_order_id] = error.detail
                         continue
                     reserved.append(order.client_order_id)
                 if over_cap and self.metrics:
                     self.metrics.refused("max_position", len(over_cap))
                 skipped = [
                     OrderResult(
-                        "rejected", client_order_id=order.client_order_id, error="max_position"
+                        "rejected",
+                        client_order_id=order.client_order_id,
+                        error="max_position",
+                        detail=over_cap[order.client_order_id],
                     )
                     for order in prepared
                     if order.client_order_id in over_cap

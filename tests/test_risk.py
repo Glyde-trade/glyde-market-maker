@@ -9,7 +9,14 @@ from types import SimpleNamespace
 import pytest
 
 from glyde_mm.models import BOT_CLOID_PREFIX, OpenOrder, bot_client_order_id
-from glyde_mm.risk import RiskGuard, RiskLimits, RiskManagedClient, RiskViolation, StaleAccount
+from glyde_mm.risk import (
+    PositionCapExceeded,
+    RiskGuard,
+    RiskLimits,
+    RiskManagedClient,
+    RiskViolation,
+    StaleAccount,
+)
 
 
 @dataclass(frozen=True)
@@ -199,6 +206,43 @@ def test_corrupt_persisted_state_refuses_startup(tmp_path):
     path.write_text("not json")
     with pytest.raises(RiskViolation, match="risk_state_unavailable"):
         guard(path)
+
+
+def test_position_cap_refusal_splits_the_bots_exposure_from_other_clients_orders():
+    # gmm#265: four untagged bids from another client on the shared account used up the cap,
+    # and the bot's "no bid quoted: max_position risk cap" gave no hint why.
+    g, _ = guard()
+    g.update_account(Account(positions={"BTC": D("0.01")}))
+    g.reserve(Order(quantity=D("0.02"), client_order_id=bot_client_order_id()))
+    g.set_open_orders(
+        [
+            OpenOrder("1", "BTC", "buy", D("0.03"), D("90")),
+            OpenOrder("2", "BTC", "buy", D("0.03"), D("90")),
+            OpenOrder("3", "BTC", "sell", D("0.05"), D("120")),
+            OpenOrder("4", "BTC", "buy", D("0.01"), D("95"), bot_client_order_id()),
+        ]
+    )
+    with pytest.raises(PositionCapExceeded) as raised:
+        g.validate_order("BTC", "buy", D("0.02"), D("99"))
+    assert str(raised.value) == "max_position"
+    assert raised.value.detail == (
+        "cap 0.1: bot position 0.01 + own buys 0.05 + other clients' 2 resting buys 0.06"
+    )
+
+
+def test_a_dropped_over_cap_order_carries_the_breakdown():
+    async def scenario():
+        g, _ = guard()
+        raw = FakeClient()
+        raw.orders = [OpenOrder("1", "BTC", "sell", D("0.09"), D("120"))]
+        client = RiskManagedClient(raw, g)
+        results = await client.place_orders([Order(side="sell", quantity=D("0.02"))])
+        assert results[0].error == "max_position"
+        assert results[0].detail == (
+            "cap 0.1: bot position 0 - own sells 0.02 - other clients' 1 resting sells 0.09"
+        )
+
+    asyncio.run(scenario())
 
 
 def test_an_order_over_the_position_cap_is_dropped_and_the_rest_are_sent():

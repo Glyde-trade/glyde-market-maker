@@ -1192,7 +1192,10 @@ class PureMarketMakingStrategy:
                     self._quote_after = self.context.clock() + self.config.filled_order_delay
             elif result.status == "rejected":
                 if result.error == "max_position":
-                    self.unquoted[order.side] = "max_position risk cap"
+                    reason = "max_position risk cap"
+                    self.unquoted[order.side] = (
+                        f"{reason} ({result.detail})" if result.detail else reason
+                    )
                 # The venue refused it (not the risk guard). Only a cross means its book is
                 # ahead of ours, often by more than a tick: each retry steps back a quote
                 # spread, doubling. Re-pricing can't clear any other refusal; it backs off.

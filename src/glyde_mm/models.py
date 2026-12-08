@@ -117,6 +117,8 @@ class OrderResult:
     # A filled receipt's size (totalSz, at most the order's) and average price (avgPx).
     filled_quantity: Decimal | None = None
     average_price: Decimal | None = None
+    # Why a risk refusal fired, e.g. the max_position breakdown (gmm#265).
+    detail: str | None = None
 
 
 @dataclass(frozen=True)

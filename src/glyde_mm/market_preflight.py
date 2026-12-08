@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .client import OneApiClient, OneApiError
 from .config import Config
-from .models import Book
+from .models import Book, OpenOrder, is_bot_order
 from .order_rules import order_rules
 from .risk import RiskLimits
 from .strategies.factory import validate_strategy_config
@@ -279,6 +279,25 @@ def leverage_caps(markets: list[tuple[Config, Book]], equity: Decimal) -> list[s
     return lines
 
 
+def foreign_orders(markets: list[tuple[Config, Book]], orders: list[OpenOrder]) -> list[str]:
+    """Other clients' resting orders on the account, which count toward the cap (gmm#265)."""
+    lines = []
+    for selected, _ in markets:
+        count = {"buy": 0, "sell": 0}
+        size = {"buy": Decimal(0), "sell": Decimal(0)}
+        for order in orders:
+            if order.symbol == selected.symbol and not is_bot_order(order.client_order_id):
+                count[order.side] += 1
+                size[order.side] += order.quantity
+        if count["buy"] or count["sell"]:
+            lines.append(
+                f"{selected.symbol}: other clients' resting orders count toward the position "
+                f"cap: {count['buy']} buys {size['buy'].normalize():f}, "
+                f"{count['sell']} sells {size['sell'].normalize():f}"
+            )
+    return lines
+
+
 def loss_stop_warnings(config: Config, equity: Decimal) -> list[str]:
     """A daily-loss stop too large for the account to reach before a liquidation (gmm#261)."""
     loss = config.risk.max_daily_loss
@@ -357,6 +376,9 @@ async def check(
                     else:
                         details.extend(leverage_caps(books, value))
                         warnings.extend(loss_stop_warnings(config, value))
+                resting = getattr(client, "public_open_orders", None)
+                if config.mode == "live" and resting is not None:
+                    details.extend(foreign_orders(books, await resting(config.owner)))
             if (
                 config.risk.max_total_notional is not None
                 and total > config.risk.max_total_notional

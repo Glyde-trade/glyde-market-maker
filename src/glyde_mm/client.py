@@ -624,6 +624,10 @@ class OneApiClient:
         except (KeyError, TypeError, ArithmeticError):
             raise OneApiError("invalid public account value") from None
 
+    async def public_open_orders(self, user: str) -> list[OpenOrder]:
+        """An address's resting orders from Glyde's public openOrders; no key is sent."""
+        return orders_from_wire(await self._post("/info", {"type": "openOrders", "user": user}))
+
     async def info(self, body: dict[str, Any]) -> Any:
         return await self._post(
             "/info",
