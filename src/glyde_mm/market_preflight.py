@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
 import re
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, DecimalException
 from pathlib import Path
@@ -246,6 +247,30 @@ UNFUNDED = (
 )
 
 
+# A live start waits this long for READY before refusing: a start that lands in a short outage
+# would otherwise exit at once, and repeated exits exhaust systemd's start limit (9 Dec 14:25).
+# It stays under systemd's default 90 s start timeout.
+READY_WAIT_SECONDS = 60.0
+READY_POLL_SECONDS = 2.0
+
+
+async def _ready_within(
+    health: Callable[[], Awaitable[tuple[str, str | None] | None]],
+    wait: float,
+    poll: float,
+    report: Callable[[str], object],
+) -> list[str]:
+    """not_ready's fix, after waiting up to `wait` seconds for Glyde to report READY."""
+    deadline = time.monotonic() + wait
+    fix = not_ready(await health())
+    if fix and wait > 0:
+        report(f"Glyde is not ready; waiting for Glyde to report READY (up to {wait:g} s)")
+    while fix and time.monotonic() < deadline:
+        await asyncio.sleep(poll)
+        fix = not_ready(await health())
+    return fix
+
+
 def not_ready(health: tuple[str, str | None] | None) -> list[str]:
     """The fix for a live start while Glyde's engine is not ready, if it is not."""
     if health is None:
@@ -316,6 +341,8 @@ async def check(
     *,
     report: Callable[[str], object] = print,
     client_factory: ClientFactory | None = None,
+    ready_wait: float = READY_WAIT_SECONDS,
+    ready_poll: float = READY_POLL_SECONDS,
 ) -> int:
     fixes = []
     details = []
@@ -366,7 +393,7 @@ async def check(
                 health = getattr(client, "health", None)
                 # gmm#205: preflight passed during an ADAPTER_INTEGRITY_CONFLICT halt.
                 if config.mode == "live" and health is not None:
-                    fixes.extend(not_ready(await health()))
+                    fixes.extend(await _ready_within(health, ready_wait, ready_poll, report))
                 equity = getattr(client, "public_equity", None)
                 # gmm#194: an unfunded account passed here, then stopped on invalid_account.
                 if config.mode == "live" and equity is not None:
