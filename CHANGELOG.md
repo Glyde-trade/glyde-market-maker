@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.71]
+
+- A live preflight now waits up to 60 s for Glyde to report READY before refusing. Before, a start
+  that landed in a short outage exited at once. On 9 Dec at 14:23 the engine went not-ready a
+  second after the jumpbox guard restarted the bot. Five quick refusals exhausted systemd's start
+  limit, and the bot stayed down after Glyde recovered.
+- The jumpbox guard (`deploy/guard`) now restarts a live unit that should run but doesn't. That
+  means enabled, with no trip pending, and failed or stopped. It waits for the same READY window
+  as a trip and counts against the same hourly cap. Deliberate stops disable the unit, and a
+  daily-loss stop waits for a person, so the guard leaves both alone.
+
 ## [0.7.70]
 
 - A side left unquoted by the position cap now says why: the cap, the bot's own position and

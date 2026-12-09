@@ -53,9 +53,14 @@ class Public:
         self.equity = "250.0"
         self.open_orders = []
         self.health = (200, {"state": "READY", "reason": None})
+        self.health_reads = 0
+        self.ready_after = None  # Health turns READY on this read (1-based), if set.
 
     def handle(self, request):
         if request.method == "GET" and request.url.path.endswith("/health"):
+            self.health_reads += 1
+            if self.ready_after is not None and self.health_reads >= self.ready_after:
+                self.health = (200, {"state": "READY", "reason": None})
             status, health = self.health
             if health is None:
                 raise httpx.ConnectError("health unreachable", request=request)
@@ -541,7 +546,10 @@ async def test_live_preflight_refuses_to_start_while_glyde_is_not_ready(tmp_path
         {"state": "PROJECTION_UNAVAILABLE", "reason": "ADAPTER_INTEGRITY_CONFLICT"},
     )
     assert (
-        await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 1
+        await check(
+            selected(), tmp_path, client_factory=public.factory, report=lines.append, ready_wait=0
+        )
+        == 1
     )
     assert any(
         line.startswith("FIX: ")
@@ -556,7 +564,10 @@ async def test_live_preflight_refuses_when_glyde_health_cannot_be_read(tmp_path)
     public, lines = Public(), []
     public.health = (200, None)
     assert (
-        await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 1
+        await check(
+            selected(), tmp_path, client_factory=public.factory, report=lines.append, ready_wait=0
+        )
+        == 1
     )
     assert any(line.startswith("FIX: ") and "health could not be read" in line for line in lines)
 
@@ -615,3 +626,37 @@ async def test_other_clients_resting_orders_are_shown_against_the_position_cap(t
         await check(selected(), tmp_path, client_factory=public.factory, report=lines.append) == 0
     )
     assert "other clients" not in lines[0]
+
+
+async def test_live_preflight_waits_out_a_short_not_ready_spell(tmp_path):
+    # 9 Dec 14:23: the engine went not-ready a second after the guard restarted the bot. Preflight
+    # exited at once, five times in a row, and systemd gave up on the unit. It now waits for READY.
+    public, lines = Public(), []
+    public.health = (503, {"state": "PROJECTION_UNAVAILABLE", "reason": "ENGINE_NOT_READY"})
+    public.ready_after = 3
+    code = await check(
+        selected(),
+        tmp_path,
+        client_factory=public.factory,
+        report=lines.append,
+        ready_wait=5,
+        ready_poll=0,
+    )
+    assert code == 0 and any(line.startswith("PASS") for line in lines), lines
+    assert any("waiting for Glyde to report READY" in line for line in lines), lines
+    assert public.health_reads == 3
+
+
+async def test_live_preflight_still_refuses_when_not_ready_outlasts_the_wait(tmp_path):
+    public, lines = Public(), []
+    public.health = (503, {"state": "PROJECTION_UNAVAILABLE", "reason": "ENGINE_HALTED"})
+    code = await check(
+        selected(),
+        tmp_path,
+        client_factory=public.factory,
+        report=lines.append,
+        ready_wait=0.05,
+        ready_poll=0.01,
+    )
+    assert code == 1
+    assert any(line.startswith("FIX: ") and "not ready for trading" in line for line in lines)

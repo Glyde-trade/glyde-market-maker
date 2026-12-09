@@ -12,6 +12,11 @@ out the hour. A short halt such as a Prime roll needs SHORT_HALT_READY of READY,
 stop left a cancel latch (bot startup resolves it or stays stopped); a long or unseen halt needs
 AUTO_CLEAR_READY.
 
+A live unit that should run but does not (enabled, no trip pending, failed or stopped) is stalled:
+e.g. the guard's own restart met a second outage and systemd's start limit marked it failed. Once
+READY has held for the same window the guard resets and starts it, within the same hourly cap.
+Deliberate stops disable the unit and a daily-loss stop waits for a person, so both are left alone.
+
 GLYDE_MM_GUARD_OWNER names the Glyde account to watch. Bot orders carry the gmm1 cloid prefix.
 A new oid is a placement, a vanished oid a cancel or fill. Logs go to /var/lib/glyde-mm-guard:
 actions.jsonl, latency.jsonl, health.jsonl, trip.json, auto_restarts.jsonl.
@@ -37,7 +42,9 @@ SHORT_HALT_SECONDS = 30
 SHORT_HALT_READY = 20
 MAX_AUTO_RESTARTS_PER_HOUR = 6
 LIVE = "/usr/local/bin/glyde-mm-live"
+UNIT = "glyde-mm-live.service"
 STATE = Path("/var/lib/glyde-mm-guard")
+BOT_STATE = Path("/var/lib/glyde-mm/.glyde-mm")
 # Cloudflare refuses Python's default user agent (error 1010).
 HEADERS = {"content-type": "application/json", "user-agent": "glyde-mm-guard/1"}
 
@@ -110,8 +117,57 @@ def append(name, row):
 
 
 def bot_active():
-    result = subprocess.run(["systemctl", "is-active", "--quiet", "glyde-mm-live.service"])
+    result = subprocess.run(["systemctl", "is-active", "--quiet", UNIT])
     return result.returncode == 0
+
+
+def unit_status():
+    """glyde-mm-live's systemd ActiveState and UnitFileState."""
+    shown = subprocess.run(
+        ["systemctl", "show", "-p", "ActiveState", "-p", "UnitFileState", UNIT],
+        capture_output=True,
+        text=True,
+    ).stdout
+    fields = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+    return fields.get("ActiveState", "unknown"), fields.get("UnitFileState", "unknown")
+
+
+def loss_halted():
+    """Whether the bot's persisted risk state says today's daily-loss stop fired."""
+    for path in BOT_STATE.glob("live-*.json"):
+        try:
+            if json.loads(path.read_text()).get("loss_halted"):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def stalled(active, enabled, trip_pending, halted=False):
+    """Whether the live unit should run but does not. A trip has its own restart path, a
+    deliberate stop disables the unit, and a daily-loss stop waits for a person."""
+    if trip_pending or halted or enabled != "enabled":
+        return False
+    return active in ("failed", "inactive")
+
+
+def recovery_due(clock, now, last_attempt):
+    """A stalled unit restarts after the READY window, and waits a full window between attempts."""
+    if not clock.restart_due(now):
+        return False
+    return last_attempt is None or now - last_attempt >= clock.ready_needed()
+
+
+def recover(active, ready_seconds, recent_restarts):
+    subprocess.run(["systemctl", "reset-failed", UNIT], capture_output=True)
+    started = subprocess.run([LIVE], capture_output=True).returncode == 0
+    row = {"at": time.time(), "stalled": active, "restarted": started}
+    append("auto_restarts.jsonl", row)
+    recent_restarts.append(row["at"])
+    print(
+        f"RECOVER: live unit {active} with no trip; started after {ready_seconds:.0f}s READY:"
+        f" started={started}"
+    )
 
 
 def trip(state, reason, recent, why):
@@ -159,6 +215,7 @@ def main():
     outage_since, outage_tripped = None, False
     recent_restarts = []
     capped = False
+    last_recovery = None  # When the guard last started a stalled unit.
     first = True  # Orders already open at guard start are baseline, not fresh placements.
     while True:
         now = time.time()
@@ -195,6 +252,19 @@ def main():
                 print(
                     f"AUTO-RESTART capped: {MAX_AUTO_RESTARTS_PER_HOUR} in the last hour;"
                     " bot stays off"
+                )
+        trip_pending = (STATE / "trip.json").exists()
+        active, enabled = unit_status()
+        if not stalled(active, enabled, trip_pending, loss_halted()):
+            last_recovery = None
+        elif recovery_due(clock, now, last_recovery):
+            if len(recent_restarts) < MAX_AUTO_RESTARTS_PER_HOUR:
+                recover(active, now - clock.ready_since, recent_restarts)
+                last_recovery = now
+            elif not capped:
+                capped = True
+                print(
+                    f"RECOVER capped: {MAX_AUTO_RESTARTS_PER_HOUR} in the last hour; unit {active}"
                 )
         orders = fetch("/info", {"type": "openOrders", "user": owner})
         book = fetch("/info", {"type": "glydeBook", "coin": "BTC"})

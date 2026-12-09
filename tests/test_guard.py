@@ -67,3 +67,38 @@ def test_a_placement_is_seen_in_the_book_whatever_the_price_spelling():
     assert guard.in_book({"side": "B", "px": "59688.0"}, book)
     assert guard.in_book({"side": "A", "px": "59749.50"}, book)
     assert not guard.in_book({"side": "A", "px": "59688.0"}, book)
+
+
+def test_a_live_unit_that_should_run_but_does_not_is_stalled():
+    # 9 Dec 14:25: the guard's restart hit a second outage, preflight failed five times and
+    # systemd marked the unit failed. No trip was pending, so nothing ever started it again.
+    assert guard.stalled("failed", "enabled", trip_pending=False)
+    assert guard.stalled("inactive", "enabled", trip_pending=False)
+    assert not guard.stalled("active", "enabled", trip_pending=False)
+    assert not guard.stalled("activating", "enabled", trip_pending=False)
+    # A trip has its own restart path; a deliberate stop disables the unit.
+    assert not guard.stalled("failed", "enabled", trip_pending=True)
+    assert not guard.stalled("inactive", "disabled", trip_pending=False)
+    # A daily-loss stop exits non-zero too, but waits for a person.
+    assert not guard.stalled("failed", "enabled", trip_pending=False, halted=True)
+
+
+def test_the_daily_loss_flag_is_read_from_the_bots_persisted_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "BOT_STATE", tmp_path)
+    assert not guard.loss_halted()
+    (tmp_path / "live-abc.json").write_text('{"day": "2026-12-09", "loss_halted": false}')
+    assert not guard.loss_halted()
+    (tmp_path / "live-abc.json").write_text('{"day": "2026-12-09", "loss_halted": true}')
+    assert guard.loss_halted()
+
+
+def test_a_stalled_unit_restarts_after_the_ready_window_and_not_again_before_the_next():
+    clock = guard.TripClock()
+    clock.observe(0.0, False)
+    clock.tripped()
+    clock.observe(300.0, True)  # a 300 s outage: the full window applies
+    assert not guard.recovery_due(clock, 419.0, None)
+    assert guard.recovery_due(clock, 420.0, None)
+    # A start that fails again waits another full window rather than retrying every poll.
+    assert not guard.recovery_due(clock, 421.0, last_attempt=420.0)
+    assert guard.recovery_due(clock, 540.0, last_attempt=420.0)
