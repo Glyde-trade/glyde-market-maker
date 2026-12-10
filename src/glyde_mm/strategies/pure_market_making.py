@@ -129,9 +129,10 @@ class PureMarketMakingConfig:
     # Live runs that leave it unset get DEFAULT_QUOTE_ACTIONS_PER_MINUTE (see runner).
     max_quote_actions_per_minute: int | None = None
     # Seconds before and after each UTC hour in which refreshes place and cancel nothing and the
-    # resting quotes are held (2 Dec: an order straddling the funding cut latched Glyde).
-    quiet_before_hour_seconds: float = 0.0
-    quiet_after_hour_seconds: float = 0.0
+    # resting quotes are held (2 Dec: an order straddling the funding cut latched Glyde; 10 Dec
+    # GLYDE-916: a :59:59 requote did again). On by default, :59:50-:00:05; 0 turns a side off.
+    quiet_before_hour_seconds: float = 10.0
+    quiet_after_hour_seconds: float = 5.0
     # Pull every quote while the quote centre moves more than this many bp within the window, and
     # quote again once it stays under for the calm seconds (3 Dec: 189 fills into a 3.4% drop).
     fast_market_pause_bps: Decimal = ZERO

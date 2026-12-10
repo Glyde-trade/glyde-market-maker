@@ -4,6 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.73]
+
+- The funding-cut guard is now on by default: `quiet_before_hour_seconds` defaults to 10 and
+  `quiet_after_hour_seconds` to 5. From :59:50 to :00:05 a quoting strategy places, modifies
+  and cancels nothing; its quotes rest through the cut and refresh once the window ends. A routine
+  requote at 10:59:59 on 10 Dec straddled the funding cut, and Glyde's adapter recovery then
+  crash-looped for hours (GLYDE-916). Set either value to 0 to turn that side off.
+
 ## [0.7.72]
 
 - A drop caused by Glyde going not-ready mid-run no longer ends the run (gmm#269). Retiring the
