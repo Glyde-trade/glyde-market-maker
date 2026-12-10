@@ -1174,7 +1174,9 @@ async def _run_session(
 
             async def retire_strategies() -> None:
                 for strategy in strategies.values():
-                    await strategy.stop()
+                    # gmm#269: the next connection's reconcile repeats a deferred sweep.
+                    with suppress(VenueSweepDeferred):
+                        await strategy.stop()
                 retired.update(strategies)
                 strategies.clear()
                 paused.clear()
@@ -1241,7 +1243,10 @@ async def _run_session(
                     sweep_due = time.monotonic() + keep_quotes
                 else:
                     for strategy in strategies.values():
-                        await strategy.stop()
+                        # gmm#269: a sweep deferred while Glyde is not ready (or any other
+                        # deferral) waits for the reconnect; the halt budget bounds that wait.
+                        with suppress(VenueSweepDeferred):
+                            await strategy.stop()
                 if not rotating:
                     retired.update(strategies)
                     strategies.clear()

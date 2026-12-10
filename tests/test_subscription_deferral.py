@@ -358,3 +358,37 @@ async def test_live_first_connect_timeout_retries_and_quotes(tmp_path):
         stop.set()
         await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
     assert not wire.orders()
+
+
+async def test_live_engine_not_ready_mid_run_with_a_deferred_retire_sweep_waits_and_requotes(
+    tmp_path, monkeypatch
+):
+    # gmm#269 (10 Dec 11:30): Glyde went ENGINE_NOT_READY mid-run. Retiring the quotes after the
+    # drop deferred the venue sweep (SubscriptionDeferred ENGINE_NOT_READY), and that deferral
+    # ended the run with transport_error inside the engine_halt budget. It must wait and requote.
+    from glyde_mm.live_state import LiveStateClient
+
+    monkeypatch.setattr("glyde_mm.live_state.ENGINE_HALT_RETRY_SECONDS", 0.2)
+    fault = {"armed": False}
+    cancel_all = LiveStateClient.cancel_all
+
+    async def not_ready_sweep(self, symbol=None):
+        if fault["armed"]:
+            fault["armed"] = False
+            raise SubscriptionDeferred("ENGINE_NOT_READY", 0.2)
+        await cancel_all(self, symbol)
+
+    monkeypatch.setattr(LiveStateClient, "cancel_all", not_ready_sweep)
+    wire, selected, lines = FreshWire(), live_config(), []
+    async with episode(wire, selected, tmp_path, report=lines.append) as (task, stop):
+        await until(wire, lambda: len(wire.orders()) == 4)
+        originals = set(wire.orders())
+        fault["armed"] = True
+        wire.socket.queue.put_nowait({"channel": "glydeSafety", "data": {"ready": False}})
+        await until(wire, lambda: wire.connections == 2 and len(wire.orders()) == 4)
+        assert set(wire.orders()).isdisjoint(originals)
+        assert not task.done(), lines
+        assert not fault["armed"]
+        stop.set()
+        await asyncio.wait_for(task, CANCEL_BOUND_SECONDS)
+    assert not wire.orders()

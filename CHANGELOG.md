@@ -4,6 +4,15 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.72]
+
+- A drop caused by Glyde going not-ready mid-run no longer ends the run (gmm#269). Retiring the
+  quotes after the drop could defer the venue sweep, for example with `SubscriptionDeferred
+  (ENGINE_NOT_READY)`. That deferral escaped the reconnect loop and ended the run with
+  `transport_error`, leaving the position unmanaged well inside the `engine_halt` budget. Now the
+  bot waits for READY within `max_engine_halt_seconds`, reconciles (repeating the deferred
+  sweep) and requotes. It stops only once that budget runs out.
+
 ## [0.7.71]
 
 - A live preflight now waits up to 60 s for Glyde to report READY before refusing. Before, a start
