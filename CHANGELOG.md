@@ -4,6 +4,17 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.74]
+
+- An unknown venue cancel-all after a host wake no longer ends the run once order history proves
+  every original closed (gmm#426). The sweep's cancel-all and the read checking it both failed in
+  transport while the network came back, and that unknown outcome reached the risk stop. That
+  happened even though the bot had just logged the originals closed and the latch resolved. It
+  left an unmanaged position. Now that case defers the sweep: the bot reconnects, repeats the
+  sweep before quoting, and requotes. A read that shows a bot quote still resting still stops,
+  and so does an original history cannot prove closed. A property test covers every entry
+  point: an `OutcomeUnknown` whose originals are proven closed can never end the run.
+
 ## [0.7.73]
 
 - The funding-cut guard is now on by default: `quiet_before_hour_seconds` defaults to 10 and

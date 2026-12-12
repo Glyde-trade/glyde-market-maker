@@ -9,7 +9,13 @@ import pytest
 from test_multi_symbol import guard as multi_guard
 from test_risk import FakeClient, guard
 
-from glyde_mm.client import CleanupUnconfirmed, OutcomeUnknown, StreamDisconnected
+from glyde_mm.client import (
+    CleanupUnconfirmed,
+    OutcomeUnknown,
+    ReadTransportFailed,
+    StreamDisconnected,
+    reconnectable,
+)
 from glyde_mm.models import (
     CancelRequest,
     HistoricalOrder,
@@ -440,5 +446,124 @@ def test_a_placement_latch_with_confirmed_cancels_and_a_deferred_sweep_reconnect
             )
         assert g.halted is None and g.execution_cancellations(None) == ()
         assert g.resume_after_disconnect() and len(calls) == 1 and not g.pending
+
+    asyncio.run(scenario())
+
+
+class WokenHostTransport(FakeClient):
+    """gmm#426: a laptop wakes from a 17 min suspend with its network not yet back. The first
+    `lost` cancel batches and every venue cancel-all fail in transport, and reads fail too."""
+
+    def __init__(self, lost, *, reads=False):
+        super().__init__()
+        self.lost, self.reads = lost, reads
+
+    async def cancel_orders(self, orders):
+        self.cancelled.extend(orders)
+        if self.lost > 0:
+            self.lost -= 1
+            raise OutcomeUnknown("exchange transport failed; reconcile the original request")
+        return [SimpleNamespace(status="already_closed") for _ in orders]
+
+    async def cancel_all(self, symbol=None):
+        self.all_cancels += 1
+        raise OutcomeUnknown("exchange transport failed; reconcile the original request")
+
+    async def open_orders(self):
+        if not self.reads:
+            raise ReadTransportFailed("One API transport failed")
+        return []
+
+
+def woken_quotes(count=11):
+    return [
+        OpenOrder(
+            str(70 + i),
+            "BTC",
+            "buy" if i % 2 else "sell",
+            D("0.01"),
+            D("90"),
+            bot_client_order_id(),
+        )
+        for i in range(count)
+    ]
+
+
+def test_a_wake_sweep_whose_cancels_history_proves_closed_reconnects_on_a_transport_failure():
+    # gmm#426 (12 Dec 21:46): after a 17 min suspend the bot logged "order history proves 11
+    # late-receipt cancel(s) closed", then "cancel_outcome_unknown resolved", then stopped on
+    # cancel_outcome_unknown (cause OutcomeUnknown: exchange transport failed), holding a short.
+    async def scenario():
+        g, _ = guard()
+        g.set_open_orders(woken_quotes())
+        proof, calls = history_proof(g, unavailable_first=0)
+        client = WokenHostTransport(lost=1)
+        risk = managed(g, client, proof)
+        with pytest.raises(VenueSweepDeferred):
+            await risk.cancel_all("BTC")
+        assert g.halted is None and g.execution_cancellations(None) == ()
+        assert g.resume_after_disconnect() and len(calls) == 1
+        # The reconnect's sweep, once the network is back, lands and the run carries on.
+        client.cancel_all = FakeClient.cancel_all.__get__(client)
+        client.reads = True
+        await risk.cancel_all("BTC")
+        assert g.halted is None and not g.open_orders
+
+    asyncio.run(scenario())
+
+
+def test_an_unknown_wake_sweep_whose_read_shows_a_bot_quote_resting_still_stops():
+    # The deferral needs proof that only the venue read is missing: a quote seen resting is not.
+    class Resting(WokenHostTransport):
+        async def open_orders(self):
+            return [leftover()]
+
+    async def scenario():
+        g, _ = guard()
+        g.set_open_orders(woken_quotes())
+        proof, _ = history_proof(g, unavailable_first=0)
+        with pytest.raises(RiskViolation, match="cancel_outcome_unknown"):
+            await managed(g, Resting(lost=1), proof).cancel_all("BTC")
+        assert g.halted == "cancel_outcome_unknown"
+
+    asyncio.run(scenario())
+
+
+ENTRIES = ("cancel_all", "cancel_orders", "place_orders")
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+@pytest.mark.parametrize("lost", [0, 1, 2, 5])
+@pytest.mark.parametrize("sweep_unknown", [False, True])
+@pytest.mark.parametrize("reads", [False, True])
+def test_no_outcome_unknown_for_a_request_history_proves_closed_ends_the_run(
+    entry, lost, sweep_unknown, reads
+):
+    # gmm#242/#253/#257/#269/#426 invariant: whichever path raises it, an OutcomeUnknown whose
+    # every original history proves closed, with nothing of the bot's resting, never stops.
+    class Woken(WokenHostTransport):
+        async def place_orders(self, orders):
+            self.placed.extend(orders)
+            raise OutcomeUnknown("exchange transport failed; reconcile the original request")
+
+    async def scenario():
+        g, _ = guard()
+        g.set_open_orders(woken_quotes(3))
+        proof, _ = placement_history_proof(g)
+        client = Woken(lost, reads=reads)
+        if not sweep_unknown:
+            client.cancel_all = FakeClient.cancel_all.__get__(client)
+        risk = managed(g, client, proof)
+        try:
+            if entry == "cancel_all":
+                await risk.cancel_all("BTC")
+            elif entry == "cancel_orders":
+                await risk.cancel_orders([CancelRequest("BTC", "70")])
+            else:
+                await risk.place_orders([OrderRequest("BTC", "buy", D("0.01"), D(99))])
+        except Exception as error:
+            assert reconnectable(error), error  # Reconnect and reconcile: the run carries on.
+        # No latch survives, so the reconnect resumes (a refused pretrade read is a drop too).
+        assert g.execution_cancellations(None) == () and g.resume_after_disconnect()
 
     asyncio.run(scenario())
