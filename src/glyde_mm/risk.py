@@ -14,13 +14,14 @@ from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Decimal
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from .client import (
     MAX_CANCEL_ENTRIES,
     ActionRefused,
     CleanupUnconfirmed,
     EngineUnavailable,
+    OutcomeUnknown,
     RateLimited,
     StreamDisconnected,
     engine_unavailable,
@@ -819,18 +820,22 @@ class RiskManagedClient:
             await self._resending_rate_limited(lambda: self.client.cancel_all(symbol))
         except Exception as error:
             if deferrable and failure is None and reconnectable(error):
-                # A transient read failure leaves no unknown original; the next connection's
-                # reconcile repeats the sweep before any quote. gmm#257: settle a latch first.
-                await self._recheck_latch()
-                self.guard.finish_execution(owned)
-                self._retire_owned(symbol)
-                raise VenueSweepDeferred("venue sweep awaits a fresh snapshot") from error
+                await self._defer_sweep(owned, symbol, error)
             # gmm#253: originals the cleanup could not confirm are retried once history proves
             # them closed; gmm#242: otherwise a fresh read showing nothing resting answers it.
-            if not await self._cleanup_proven(error, symbol) and not await self._rests_nothing(
-                symbol
-            ):
-                failure = failure or error
+            if not await self._cleanup_proven(error, symbol):
+                resting = await self._owned_resting(symbol)
+                if (
+                    resting is None
+                    and deferrable
+                    and failure is None
+                    and isinstance(error, OutcomeUnknown)
+                ):
+                    # gmm#426: every original is proven closed and the sweep's transport failed
+                    # with the read: an unknown cancel-all can only leave fewer orders resting.
+                    await self._defer_sweep(owned, symbol, error)
+                if resting is not False:
+                    failure = failure or error
         if failure is None:
             await self._recheck_latch()
         if failure is not None:
@@ -854,13 +859,21 @@ class RiskManagedClient:
             return False
         return True
 
-    async def _rests_nothing(self, symbol: str | None) -> bool:
-        """A fresh venue read shows none of the bot's orders resting in symbol."""
+    async def _owned_resting(self, symbol: str | None) -> bool | None:
+        """Whether a fresh venue read shows the bot's orders resting in symbol; None unread."""
         try:
             rows = await self.client.open_orders()
         except Exception:
-            return False
-        return not any(symbol in (None, row.symbol) and self._owned(row) for row in rows)
+            return None
+        return any(symbol in (None, row.symbol) and self._owned(row) for row in rows)
+
+    async def _defer_sweep(self, owned: bool, symbol: str | None, error: Exception) -> NoReturn:
+        """No original is unknown; the next connection's reconcile repeats the sweep before
+        any quote. gmm#257: settle a latch first."""
+        await self._recheck_latch()
+        self.guard.finish_execution(owned)
+        self._retire_owned(symbol)
+        raise VenueSweepDeferred("venue sweep awaits a fresh snapshot") from error
 
     async def _resending_rate_limited(self, call: Callable[[], Awaitable[_T]]) -> _T:
         """A RateLimited refusal is definitive (nothing was sent): wait as told and resend."""
