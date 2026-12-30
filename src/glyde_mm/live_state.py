@@ -40,6 +40,7 @@ from .runlog import FAULT_REASON
 from .transport import JsonObject, MarketClient
 
 OWNER_CHANNELS = ("clearinghouseState", "openOrders", "orderUpdates", "userFills")
+MAX_BATCH_PARTS = 64  # Glyde's own ceiling
 # gmm#185: Glyde sends glydeLiveness about every 2 s while the owner stream is quiet, so an
 # owner stream with neither its frames nor liveness for this long has stalled.
 LIVENESS_SILENCE_SECONDS = 6.0
@@ -165,6 +166,17 @@ def stream_fault(kind: str, error: BaseException, **frame: object) -> StreamFaul
         return ResnapshotFault("gapped", error, **frame)
     # A degraded engine can emit malformed or partial frames; the next snapshot is authoritative.
     return ResnapshotFault(kind, error, **frame)
+
+
+def one_part_each(declarations: list[JsonObject]) -> bool:
+    """Each subscription has one part; Glyde splits only a long orderUpdates list into several."""
+    owned = {(d["subscriptionId"], d["channel"]) for d in declarations}
+    whole = [d["channel"] for d in declarations if d["channel"] != "orderUpdates"]
+    return (
+        len({d["subscriptionId"] for d in declarations}) == len(owned)
+        and len({d["channel"] for d in declarations}) == len(owned)
+        and len(set(whole)) == len(whole)
+    )
 
 
 class LiveStateClient:
@@ -565,7 +577,7 @@ class LiveStateClient:
         declarations = batch["parts"]
         if (
             not isinstance(declarations, list)
-            or not 1 <= len(declarations) <= 4
+            or not 1 <= len(declarations) <= MAX_BATCH_PARTS
             or batch["kind"] not in {"snapshot", "delta"}
             or not isinstance(batch["id"], str)
             or not 0 < len(batch["id"]) <= 256
@@ -575,8 +587,7 @@ class LiveStateClient:
                 or not isinstance(d["subscriptionId"], str)
                 for i, d in enumerate(declarations)
             )
-            or len({d["subscriptionId"] for d in declarations}) != len(declarations)
-            or len({d["channel"] for d in declarations}) != len(declarations)
+            or not one_part_each(declarations)
             or not {d["channel"] for d in declarations} <= expected
         ):
             raise OneApiError("invalid live batch membership")
@@ -737,8 +748,13 @@ class LiveStateClient:
             orders.append(order)
         if len({o.order_id for o in orders}) != len(orders):
             raise OneApiError("duplicate streamed order")
-        updates = roots["orderUpdates"]
-        if not isinstance(updates, list) or len(updates) > 4096:
+        updates = []
+        for frame in frames:
+            if frame["channel"] == "orderUpdates":
+                if not isinstance(frame["data"], list):
+                    raise OneApiError("invalid order updates")
+                updates += frame["data"]
+        if len(updates) > 4096:
             raise OneApiError("invalid order updates")
         terminal = set(self._terminal)
         closed = []
