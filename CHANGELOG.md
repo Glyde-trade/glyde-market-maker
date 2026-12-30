@@ -4,12 +4,14 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+## [0.7.75]
+
 - The bot now runs on an account with many open orders. Glyde splits the order statuses it sends
   at the start into several parts once there are roughly 600, or roughly 200 orders that each
   carry a take profit and a stop loss. The bot refused those parts and could not start.
-- The bot now accepts WebSocket messages of up to 4 MiB instead of 512 KiB. Glyde sends an
-  account's open orders whole in one message, up to 2 MiB, and the bot dropped its own connection
-  on a longer one.
+- The bot now accepts WebSocket messages of up to 4 MiB instead of 512 KiB, and no longer drops
+  its own connection on a longer one. Glyde sends an account's open orders whole in one message,
+  which may be up to 2 MiB.
 
 ## [0.7.74]
 
