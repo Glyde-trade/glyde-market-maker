@@ -4,6 +4,11 @@ GitHub version tags/releases are the publication record; Unreleased changes requ
 
 ## [Unreleased]
 
+- The bot now accepts WebSocket messages of up to 4 MiB instead of 512 KiB. Glyde sends an
+  account's open orders whole in one message, up to 2 MiB. An account with several hundred open
+  orders that each carry a take profit and a stop loss could pass the old limit, and the bot then
+  dropped its own connection.
+
 ## [0.7.74]
 
 - An unknown venue cancel-all after a host wake no longer ends the run once order history proves

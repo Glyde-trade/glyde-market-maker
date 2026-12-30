@@ -272,6 +272,10 @@ def reconnectable(error: BaseException) -> bool:
 SOCKET_ADMISSION_SECONDS = 8.0
 SOCKET_RETRY_MAX_DELAY = 4.0
 
+# Glyde sends an openOrders list whole in one frame of up to 2 MiB, over
+# `websockets`' own 1 MiB default.
+MAX_FRAME_BYTES = 4 * 1024 * 1024
+
 
 def _retry_after_seconds(value: str | None) -> float:
     try:
@@ -1005,7 +1009,7 @@ class OneApiClient:
         async with self._admitted_socket(
             url,
             additional_headers=headers,
-            max_size=512 * 1024,
+            max_size=MAX_FRAME_BYTES,
             max_queue=32,
             open_timeout=10,
             close_timeout=5,

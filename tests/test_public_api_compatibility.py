@@ -73,7 +73,7 @@ async def replay_client(rows, *, websocket_frames=None):
     async def connect(url, **kwargs):
         assert url == "wss://api.glyde.trade/v1/ws"
         assert kwargs["additional_headers"] == {}
-        assert kwargs["max_queue"] == 32 and kwargs["max_size"] == 512 * 1024
+        assert kwargs["max_queue"] == 32 and kwargs["max_size"] == 4 * 1024 * 1024
         connections.append(url)
         try:
             yield recorded_socket
